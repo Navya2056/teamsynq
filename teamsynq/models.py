@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from sqlalchemy import Boolean, Column, DateTime, Integer, String, Text
 from .db import Base
 
@@ -8,7 +8,7 @@ class Member(Base):
     display_name = Column(String, nullable=False)
     token_hash = Column(String, nullable=False)
     revoked = Column(Boolean, default=False)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     last_seen_at = Column(DateTime)
 
 class Project(Base):
@@ -32,4 +32,4 @@ class TeamSession(Base):
     transcript_size = Column(Integer, default=0)
     started_at = Column(String)
     ended_at = Column(String)
-    updated_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))

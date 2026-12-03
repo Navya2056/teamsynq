@@ -1,0 +1,130 @@
+import json
+import uuid
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from conftest import auth
+
+
+def _member(client, owner, mid=None):
+    mid = mid or "m-" + uuid.uuid4().hex[:8]
+    r = client.post("/api/v1/members", headers=owner, json={"id": mid, "name": "Example Member"})
+    assert r.status_code == 200, r.text
+    return mid, r.json()["token"]
+
+
+def _event(text="hello", ts="2026-01-02T00:00:00Z", cwd="/work/example-repo", **extra):
+    return json.dumps({"type": "user", "cwd": cwd, "timestamp": ts,
+                       "message": {"content": [{"type": "text", "text": text}]}, **extra})
+
+
+def _upload(client, token, sid="session-one", transcript=None, project=None, **extra):
+    body = {"session_id": sid, "project": project or {"name": "example-repo", "remote": ""},
+            "transcript": transcript or _event(), **extra}
+    return client.post("/api/v1/sessions", headers=auth(token), json=body)
+
+
+def test_member_key_cannot_use_owner_endpoints(client, owner):
+    _, token = _member(client, owner)
+    for method, path in (("GET", "/api/v1/members"), ("GET", "/api/v1/activity"), ("GET", "/api/v1/projects"),
+                         ("POST", "/api/v1/members")):
+        assert client.request(method, path, headers=auth(token), json={}).status_code == 401
+
+
+def test_owner_key_cannot_upload_and_bad_keys_rejected(client, owner):
+    assert client.post("/api/v1/sessions", headers=owner, json={}).status_code == 401
+    assert _upload(client, "not-a-real-key").status_code == 401
+    assert client.get("/api/v1/members").status_code == 401
+
+
+def test_upload_redacts_and_records_summary(client, owner, data_dir):
+    mid, token = _member(client, owner)
+    transcript = "\n".join([
+        _event("please fix sk-abcdefghijklmnopqrstuvwxyz1234", ts="2026-01-02T00:00:00Z"),
+        json.dumps({"type": "assistant", "timestamp": "2026-01-02T00:05:00Z", "message": {"content": [
+            {"type": "tool_use", "name": "Edit", "input": {"file_path": "/work/example-repo/app.py"}},
+            {"type": "text", "text": "Done."}]}}),
+    ])
+    r = _upload(client, token, transcript=transcript)
+    assert r.status_code == 200 and r.json()["stored"], r.text
+    stored = (data_dir / "sessions" / mid / "session-one.jsonl").read_text(encoding="utf-8")
+    assert "[REDACTED]" in stored and "sk-abcdef" not in stored
+    rows = client.get(f"/api/v1/activity?member={mid}", headers=owner).json()
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["files_edited"] == ["/work/example-repo/app.py"] and row["request_count"] == 1
+    assert row["started_at"] == "2026-01-02T00:00:00Z" and row["ended_at"] == "2026-01-02T00:05:00Z"
+    detail = client.get(f"/api/v1/sessions/{mid}/session-one", headers=owner).json()
+    assert detail["summary"]["last_message"] == "Done." and "[REDACTED]" in detail["transcript"]
+
+
+def test_reupload_replaces_and_shorter_is_ignored(client, owner):
+    mid, token = _member(client, owner)
+    assert _upload(client, token, transcript=_event("short")).status_code == 200
+    longer = _event("short") + "\n" + _event("a much longer follow-up request", ts="2026-01-02T01:00:00Z")
+    assert _upload(client, token, transcript=longer).json()["stored"] is True
+    again = _upload(client, token, transcript=_event("short"))
+    assert again.json()["stored"] is False
+    rows = client.get(f"/api/v1/activity?member={mid}", headers=owner).json()
+    assert len(rows) == 1 and rows[0]["request_count"] == 2
+
+
+def test_invalid_payloads_rejected(client, owner):
+    _, token = _member(client, owner)
+    assert _upload(client, token, sid="../escape").status_code == 422
+    assert _upload(client, token, transcript="not json").status_code == 422
+    assert client.post("/api/v1/sessions", headers=auth(token), json={"session_id": "x"}).status_code == 422
+
+
+def test_revoked_member_rejected_and_rotation_keeps_revoked(client, owner):
+    mid, token = _member(client, owner)
+    assert client.post(f"/api/v1/members/{mid}/revoke", headers=owner).status_code == 200
+    assert _upload(client, token).status_code == 401
+    rotated = client.post(f"/api/v1/members/{mid}/rotate", headers=owner, json={}).json()
+    assert rotated["revoked"] is True
+    assert _upload(client, rotated["token"]).status_code == 401
+    back = client.post(f"/api/v1/members/{mid}/rotate", headers=owner, json={"reactivate": True}).json()
+    assert back["revoked"] is False and _upload(client, back["token"]).status_code == 200
+    assert _upload(client, rotated["token"]).status_code == 401  # replaced keys stay dead
+
+
+def test_project_matching_by_remote_then_folder_else_inbox(client, owner):
+    pid = "p-" + uuid.uuid4().hex[:6]
+    folder = "folder-" + pid
+    assert client.post("/api/v1/projects", headers=owner, json={
+        "id": pid, "name": "Example", "remote": "git@github.com:Example/Repo-" + pid + ".git",
+        "folder": folder}).status_code == 200
+    _, token = _member(client, owner)
+    by_remote = _upload(client, token, sid="s1", project={"name": "x", "remote": f"https://github.com/example/repo-{pid}"})
+    by_folder = _upload(client, token, sid="s2", project={"name": folder.upper(), "remote": ""})
+    unknown = _upload(client, token, sid="s3", project={"name": "unknown", "remote": ""})
+    assert [r.json()["project_id"] for r in (by_remote, by_folder, unknown)] == [pid, pid, "inbox"]
+    assert client.post("/api/v1/projects", headers=owner, json={"id": pid, "name": "dup"}).status_code == 409
+    assert client.delete(f"/api/v1/projects/{pid}", headers=owner).status_code == 200
+
+
+def test_activity_filters(client, owner):
+    mid, token = _member(client, owner)
+    _upload(client, token, sid="old", transcript=_event(ts="2025-06-01T00:00:00Z"))
+    _upload(client, token, sid="new", transcript=_event(ts="2026-06-01T00:00:00Z"))
+    rows = client.get(f"/api/v1/activity?member={mid}&since=2026-01-01", headers=owner).json()
+    assert [r["session_id"] for r in rows] == ["new"]
+
+
+def test_network_bind_requires_a_key_except_health(owner):
+    from teamsynq.server import create_app
+    c = TestClient(create_app(host="192.0.2.10"))
+    assert c.get("/health").status_code == 200
+    assert c.get("/api/v1/activity").status_code == 401
+    assert c.get("/api/v1/activity", headers=owner).status_code == 200
+    _, token = _member(c, owner)
+    # A member must still be able to upload when the server is on the network.
+    assert _upload(c, token).status_code == 200
+
+
+def test_owner_key_file_created_and_not_logged(data_dir, caplog):
+    from teamsynq.auth import owner_token
+    token = owner_token()
+    assert (data_dir / "owner.token").read_text(encoding="utf-8").strip() == token
+    assert token not in caplog.text

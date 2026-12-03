@@ -1,7 +1,76 @@
-# TEAMSYNQ setup
+# TEAMSYNQ setup guide
 
-Install Python and dependencies from `requirements.txt`, then run `python scripts/teamsynq.py serve`. The server listens on port 8710 by default and stores SQLite data and transcripts under `~/.teamsynq`. Keep a non-loopback bind behind a private network such as Tailscale.
+## How it works
 
-The owner creates member credentials and shares each privately. Teammates opt in by including only agreed project folders and a start date. The client reads eligible Claude Code JSONL sessions, skips subagents, redacts secrets before upload, and stores offline attempts locally. Use `print-hooks` to configure hooks. Set `cleanupPeriodDays` to 365. Revoke or rotate credentials when access changes.
+```
+teammate's PC                                      owner's PC (TEAMSYNQ server, port 8710)
+Claude Code session ends/starts
+  └─ hook runs teamsynq_sync.py --detach  ──HTTP──▶  /api/v1/sessions  (member key)
+        reads ~/.claude/projects/*/<id>.jsonl          redacts secrets, stores transcript + summary
+        only inside agreed folders, after `since`      matches it to a project
+        owner off? stays pending, retried next time    owner reviews: `teamsynq.py activity` / `show`
+```
 
-Collected data includes transcript text, timestamps, session title, initial request, request count and edited paths. Secret-like values are redacted before storage. Clean up `~/.teamsynq` on the teammate device to remove local queue/configuration. Potential next steps: dashboard UI, reviewer/audit agent, optional forwarding of summaries into AIVORA memory, and PostgreSQL support.
+## Owner
+
+1. **Install:** run `pip install -r requirements.txt`. This needs Python 3.10 or later.
+2. **Start:** run `python scripts/teamsynq.py up`. The data goes to `~/.teamsynq` (owner key, SQLite database, transcripts, kits).
+   Settings are environment variables:
+
+   | Variable | Default | Meaning |
+   |---|---|---|
+   | `TEAMSYNQ_DATA_DIR` | `~/.teamsynq` | Where the data is stored |
+   | `TEAMSYNQ_HOST` | `127.0.0.1` | Address the server listens on. Set it to your Tailscale IP so teammates can reach it |
+   | `TEAMSYNQ_PORT` | `8710` | Port the server listens on |
+
+   On any address other than localhost, every request except `/health` needs the owner key or a member key.
+   Never expose TEAMSYNQ to the public internet. Use Tailscale or another private network.
+3. **Projects** (optional): `project add <id> --name N --remote <git URL> --folder <folder name>`.
+   Uploads are matched by git remote first, then by folder name. Anything unmatched goes to the `inbox` project.
+4. **Teammates:** only after they agree, run:
+   `member kit <id> --name N --server http://<tailscale-ip>:8710 --home <their home folder> --folder <absolute project folder> [--folder ...]`.
+   - Folders are kept exactly as you type them, so Windows and macOS paths both work. Relative folders are refused.
+   - Running `member kit` again for an existing member replaces their key; the old key stops working.
+   - `member revoke <id>` blocks a member immediately. A revoked member needs `member kit ... --reactivate` to get access back.
+5. **Review:**
+   - `status` shows the counts of members, projects and sessions.
+   - `activity [--member] [--project] [--since]` lists sessions, newest first.
+   - `show <member> <session-id> [--full]` shows one session.
+
+## Teammate
+
+1. Copy the kit folder to `~/.teamsynq-sync` (on Windows: `C:/Users/<you>/.teamsynq-sync`).
+2. In that folder, run `python teamsynq_sync.py print-hooks`. Merge the printed JSON into `~/.claude/settings.json`, keeping any hooks you already have.
+   - The hooks use full paths and `--detach`, so they return immediately and never slow Claude Code down.
+   - A lock file stops two syncs from running at once.
+3. Set `"cleanupPeriodDays": 365` in `~/.claude/settings.json`. Otherwise Claude Code can delete old sessions before they're sent.
+4. Check progress any time with `python teamsynq_sync.py status`. It shows pending and skipped sessions, plus the last success, last attempt and last error.
+   You can also run `python teamsynq_sync.py sync` by hand, or from a scheduled task.
+
+## What is collected
+
+**Collected:**
+- the session transcript (prompts, replies, tool calls and their results)
+- start and end times
+- the files edited
+- the project's git remote and folder name
+
+**Never collected:**
+- sessions outside the `include_folders` listed in `config.json`
+- sessions that started before `since`
+- subagent files
+
+Secrets are redacted on the server before storage. The redaction is pattern-based, so treat it as a safety net: don't paste secrets into chats.
+
+**What gets skipped:**
+- A session the server rejects (for example one over 20 MB) is marked skipped. It's tried again only if the file changes.
+- A server or network error stops the run. Nothing is lost; it retries next time.
+
+To stop sharing, remove the hooks and delete `~/.teamsynq-sync`. The owner can also revoke the key.
+
+## Next steps
+
+- a dashboard in the browser
+- a reviewer agent that writes daily or weekly audits of team activity
+- optionally forwarding session summaries into AIVORA's shared memory
+- PostgreSQL support for larger teams

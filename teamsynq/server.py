@@ -1,120 +1,227 @@
-import json, re
-from datetime import datetime
+"""TEAMSYNQ server: members, session uploads and the owner's review API."""
+import json
+import re
+from datetime import datetime, timezone
 from pathlib import Path
-from fastapi import FastAPI, Depends, HTTPException, Request
-from .config import DATA_DIR, HOST
-from .db import Base, engine, SessionLocal
+
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
+from sqlalchemy import func
+
+from . import config
+from .auth import current_member, member_for_token, new_token, owner_token, require_owner, token_hash
+from .db import Base, SessionLocal, engine
 from .models import Member, Project, TeamSession
-from .auth import require_owner, current_member, new_token, token_hash
+from .projects import match_project
 from .redact import redact
 from .summary import summarize
-from .projects import match_project
 
 Base.metadata.create_all(engine)
-app=FastAPI()
-MAX_UPLOAD=20*1024*1024
-@app.middleware("http")
-async def network_guard(request, call_next):
-    if HOST not in ("127.0.0.1","localhost","::1") and request.url.path!="/health":
-        from .auth import owner_token
-        if request.headers.get("authorization")!="Bearer "+owner_token():
-            return __import__("starlette.responses").responses.JSONResponse({"detail":"Authentication required"},status_code=401)
-    return await call_next(request)
-@app.get("/health")
-def health(): return {"status":"ok"}
-@app.post("/api/v1/members")
-def add_member(body:dict,_=Depends(require_owner)):
-    mid,name=str(body.get("id","")),str(body.get("name",""))
-    if not re.fullmatch(r"[A-Za-z0-9._-]{1,120}",mid) or not name.strip(): raise HTTPException(422,"Valid member id and display name required")
-    db=SessionLocal()
-    try:
-        if db.get(Member,mid): raise HTTPException(409,"Member already exists")
-        token=new_token(); db.add(Member(id=mid,display_name=name[:160],token_hash=token_hash(token))); db.commit()
-        return {"id":mid,"token":token}
-    finally: db.close()
-@app.get("/api/v1/members")
-def list_members(_=Depends(require_owner)):
-    db=SessionLocal()
-    try: return [{"id":m.id,"display_name":m.display_name,"revoked":m.revoked} for m in db.query(Member).order_by(Member.id)]
-    finally: db.close()
-@app.post("/api/v1/members/{mid}/revoke")
-def revoke(mid,_=Depends(require_owner)):
-    db=SessionLocal()
-    try:
-        m=db.get(Member,mid)
-        if not m: raise HTTPException(404,"Member not found")
-        m.revoked=True; db.commit(); return {"revoked":mid}
-    finally: db.close()
-@app.post("/api/v1/members/{mid}/rotate")
-def rotate(mid,body:dict,_=Depends(require_owner)):
-    db=SessionLocal()
-    try:
-        m=db.get(Member,mid)
-        if not m: raise HTTPException(404,"Member not found")
-        t=new_token(); m.token_hash=token_hash(t)
-        if body.get("reactivate"): m.revoked=False
-        db.commit(); return {"id":mid,"token":t}
-    finally: db.close()
-@app.post("/api/v1/projects")
-def project_add(body:dict,_=Depends(require_owner)):
-    db=SessionLocal()
-    try:
-        if db.get(Project,str(body.get("id",""))): raise HTTPException(409,"Project exists")
-        p=Project(id=body["id"],name=body["name"],remote=body.get("remote",""),folder=body.get("folder","")); db.add(p); db.commit()
-        return {"id":p.id,"name":p.name}
-    finally: db.close()
-@app.get("/api/v1/projects")
-def project_list(_=Depends(require_owner)):
-    db=SessionLocal()
-    try: return [{"id":p.id,"name":p.name,"remote":p.remote,"folder":p.folder} for p in db.query(Project)]
-    finally: db.close()
-@app.delete("/api/v1/projects/{pid}")
-def project_remove(pid,_=Depends(require_owner)):
-    db=SessionLocal()
-    try:
-        p=db.get(Project,pid)
-        if not p: raise HTTPException(404,"Project not found")
-        db.delete(p); db.commit(); return {"removed":pid}
-    finally: db.close()
-@app.post("/api/v1/sessions")
-async def upload(request:Request,member=Depends(current_member)):
-    raw=await request.body()
-    if len(raw)>MAX_UPLOAD: raise HTTPException(413,"Transcript exceeds 20 MB limit")
-    try:
-        body=json.loads(raw); sid=str(body["session_id"]); transcript=body["transcript"]
-        if not re.fullmatch(r"[A-Za-z0-9._-]{1,120}",sid) or not isinstance(transcript,str): raise ValueError()
-        events=[json.loads(l) for l in transcript.splitlines() if l.strip()]
-    except Exception: raise HTTPException(422,"Invalid session payload")
-    safe=redact(transcript)
-    if not safe.strip(): raise HTTPException(422,"Transcript is empty")
-    summary=summarize(safe); hint=body.get("project") or {}; db=SessionLocal()
-    try:
-        project=match_project(db.query(Project).all(),hint.get("remote"),hint.get("name")); pid=project.id if project else "inbox"
-        folder=DATA_DIR/"sessions"/member.id; folder.mkdir(parents=True,exist_ok=True); path=folder/(sid+".jsonl")
-        row=db.query(TeamSession).filter_by(member_id=member.id,session_id=sid).first()
-        if row and len(safe.encode())<row.transcript_size: return {"stored":False,"reason":"shorter transcript ignored","session_id":sid}
-        path.write_text(safe,encoding="utf-8")
-        if not row: row=TeamSession(member_id=member.id,session_id=sid,transcript_path=str(path)); db.add(row)
-        row.project_id=pid; row.title=summary["title"]; row.summary=json.dumps(summary); row.files=json.dumps(summary["files"]); row.request_count=summary["request_count"]; row.transcript_size=len(safe.encode()); row.started_at=body.get("started_at"); row.ended_at=body.get("ended_at"); row.updated_at=datetime.utcnow(); db.commit()
-        return {"stored":True,"session_id":sid,"project_id":pid}
-    finally: db.close()
-@app.get("/api/v1/activity")
-def activity(member:str=None,project:str=None,since:str=None,_=Depends(require_owner)):
-    db=SessionLocal()
-    try:
-        q=db.query(TeamSession)
-        if member:q=q.filter_by(member_id=member)
-        if project:q=q.filter_by(project_id=project)
-        if since:q=q.filter(TeamSession.ended_at>=since)
-        return [{"member_id":r.member_id,"session_id":r.session_id,"title":r.title,"project_id":r.project_id,"started_at":r.started_at,"ended_at":r.ended_at,"files_edited":json.loads(r.files or "[]"),"request_count":r.request_count} for r in q.order_by(TeamSession.ended_at.desc())]
-    finally: db.close()
-@app.get("/api/v1/sessions/{mid}/{sid}")
-def detail(mid,sid,_=Depends(require_owner)):
-    db=SessionLocal()
-    try:
-        r=db.query(TeamSession).filter_by(member_id=mid,session_id=sid).first()
-        if not r: raise HTTPException(404,"Session not found")
-        try: text=Path(r.transcript_path).read_text(encoding="utf-8")
-        except OSError: text=""
-        return {"summary":r.summary,"transcript":text}
-    finally: db.close()
+MAX_UPLOAD = 20 * 1024 * 1024
+ID_RE = re.compile(r"[A-Za-z0-9._-]{1,120}")
+LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+
+
+def create_app(host: str = None) -> FastAPI:
+    host = host or config.HOST
+    owner_token()  # create the owner key on first start so the CLI can use it right away
+    app = FastAPI(title="TEAMSYNQ")
+
+    if host not in LOOPBACK:
+        # Reachable from the network: every request except /health needs the owner's or a member's key.
+        @app.middleware("http")
+        async def network_guard(request: Request, call_next):
+            if request.url.path != "/health":
+                auth = request.headers.get("authorization", "")
+                token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+                if not token or (token != owner_token() and not member_for_token(token)):
+                    return JSONResponse({"detail": "Authentication required"}, status_code=401)
+            return await call_next(request)
+
+    @app.get("/health")
+    def health():
+        return {"status": "ok", "service": "teamsynq"}
+
+    # ------------------------------------------------------------ members
+    @app.post("/api/v1/members")
+    def add_member(body: dict, _=Depends(require_owner)):
+        mid, name = str(body.get("id", "")), str(body.get("name", ""))
+        if not ID_RE.fullmatch(mid) or not name.strip():
+            raise HTTPException(422, "Valid member id and display name required")
+        db = SessionLocal()
+        try:
+            if db.get(Member, mid):
+                raise HTTPException(409, "Member already exists")
+            token = new_token()
+            db.add(Member(id=mid, display_name=name.strip()[:160], token_hash=token_hash(token)))
+            db.commit()
+            return {"id": mid, "token": token}
+        finally:
+            db.close()
+
+    @app.get("/api/v1/members")
+    def list_members(_=Depends(require_owner)):
+        db = SessionLocal()
+        try:
+            return [{"id": m.id, "display_name": m.display_name, "revoked": bool(m.revoked),
+                     "last_seen_at": m.last_seen_at.isoformat() if m.last_seen_at else None}
+                    for m in db.query(Member).order_by(Member.id)]
+        finally:
+            db.close()
+
+    @app.post("/api/v1/members/{mid}/revoke")
+    def revoke_member(mid: str, _=Depends(require_owner)):
+        db = SessionLocal()
+        try:
+            m = db.get(Member, mid)
+            if not m:
+                raise HTTPException(404, "Member not found")
+            m.revoked = True
+            db.commit()
+            return {"revoked": mid}
+        finally:
+            db.close()
+
+    @app.post("/api/v1/members/{mid}/rotate")
+    def rotate_member(mid: str, body: dict = None, _=Depends(require_owner)):
+        db = SessionLocal()
+        try:
+            m = db.get(Member, mid)
+            if not m:
+                raise HTTPException(404, "Member not found")
+            token = new_token()
+            m.token_hash = token_hash(token)
+            if (body or {}).get("reactivate"):
+                m.revoked = False
+            db.commit()
+            return {"id": mid, "token": token, "revoked": bool(m.revoked)}
+        finally:
+            db.close()
+
+    # ------------------------------------------------------------ projects
+    @app.post("/api/v1/projects")
+    def add_project(body: dict, _=Depends(require_owner)):
+        pid, name = str(body.get("id", "")), str(body.get("name", "")).strip()
+        if not ID_RE.fullmatch(pid) or not name:
+            raise HTTPException(422, "Valid project id and name required")
+        db = SessionLocal()
+        try:
+            if db.get(Project, pid):
+                raise HTTPException(409, "Project already exists")
+            db.add(Project(id=pid, name=name, remote=str(body.get("remote") or ""),
+                           folder=str(body.get("folder") or "")))
+            db.commit()
+            return {"id": pid, "name": name}
+        finally:
+            db.close()
+
+    @app.get("/api/v1/projects")
+    def list_projects(_=Depends(require_owner)):
+        db = SessionLocal()
+        try:
+            return [{"id": p.id, "name": p.name, "remote": p.remote, "folder": p.folder}
+                    for p in db.query(Project).order_by(Project.id)]
+        finally:
+            db.close()
+
+    @app.delete("/api/v1/projects/{pid}")
+    def remove_project(pid: str, _=Depends(require_owner)):
+        db = SessionLocal()
+        try:
+            p = db.get(Project, pid)
+            if not p:
+                raise HTTPException(404, "Project not found")
+            db.delete(p)
+            db.commit()
+            return {"removed": pid}
+        finally:
+            db.close()
+
+    # ------------------------------------------------------------ sessions
+    @app.post("/api/v1/sessions")
+    async def upload_session(request: Request, member=Depends(current_member)):
+        raw = await request.body()
+        if len(raw) > MAX_UPLOAD:
+            raise HTTPException(413, "Transcript exceeds 20 MB limit")
+        try:
+            body = json.loads(raw)
+            sid, transcript = str(body["session_id"]), body["transcript"]
+            if not ID_RE.fullmatch(sid) or not isinstance(transcript, str):
+                raise ValueError("invalid session_id or transcript")
+            for line in transcript.splitlines():
+                if line.strip():
+                    json.loads(line)
+        except (ValueError, KeyError, TypeError) as exc:
+            raise HTTPException(422, f"Invalid session payload: {exc}")
+        safe = redact(transcript)
+        if not safe.strip():
+            raise HTTPException(422, "Transcript is empty")
+        summary = summarize(safe)
+        hint = body.get("project") or {}
+        size = len(safe.encode())
+        db = SessionLocal()
+        try:
+            project = match_project(db.query(Project).all(), hint.get("remote"), hint.get("name"))
+            row = db.query(TeamSession).filter_by(member_id=member.id, session_id=sid).first()
+            if row and size < row.transcript_size:
+                return {"stored": False, "reason": "shorter transcript ignored", "session_id": sid}
+            folder = config.DATA_DIR / "sessions" / member.id
+            folder.mkdir(parents=True, exist_ok=True)
+            path = folder / f"{sid}.jsonl"
+            path.write_text(safe, encoding="utf-8")
+            if not row:
+                row = TeamSession(member_id=member.id, session_id=sid, transcript_path=str(path))
+                db.add(row)
+            row.project_id = project.id if project else "inbox"
+            row.title = summary["title"][:500]
+            row.summary = json.dumps(summary)
+            row.files = json.dumps(summary["files"])
+            row.request_count = summary["request_count"]
+            row.transcript_size = size
+            row.started_at = body.get("started_at") or summary["first_timestamp"]
+            row.ended_at = body.get("ended_at") or summary["last_timestamp"]
+            row.updated_at = datetime.now(timezone.utc)
+            db.commit()
+            return {"stored": True, "session_id": sid, "project_id": row.project_id}
+        finally:
+            db.close()
+
+    @app.get("/api/v1/activity")
+    def activity(member: str = None, project: str = None, since: str = None, _=Depends(require_owner)):
+        db = SessionLocal()
+        try:
+            when = func.coalesce(TeamSession.ended_at, TeamSession.started_at)
+            q = db.query(TeamSession)
+            if member:
+                q = q.filter(TeamSession.member_id == member)
+            if project:
+                q = q.filter(TeamSession.project_id == project)
+            if since:
+                q = q.filter(when >= since)
+            return [{"member_id": r.member_id, "session_id": r.session_id, "project_id": r.project_id,
+                     "title": r.title, "started_at": r.started_at, "ended_at": r.ended_at,
+                     "files_edited": json.loads(r.files or "[]"), "request_count": r.request_count}
+                    for r in q.order_by(when.desc())]
+        finally:
+            db.close()
+
+    @app.get("/api/v1/sessions/{mid}/{sid}")
+    def session_detail(mid: str, sid: str, _=Depends(require_owner)):
+        db = SessionLocal()
+        try:
+            r = db.query(TeamSession).filter_by(member_id=mid, session_id=sid).first()
+            if not r:
+                raise HTTPException(404, "Session not found")
+            try:
+                text = Path(r.transcript_path).read_text(encoding="utf-8")
+            except OSError:
+                text = ""
+            return {"member_id": mid, "session_id": sid, "project_id": r.project_id,
+                    "summary": json.loads(r.summary or "{}"), "transcript": text}
+        finally:
+            db.close()
+
+    return app
+
+
+app = create_app()

@@ -2,17 +2,39 @@
 
 Self-hosted, opt-in sharing of Claude Code sessions across a small team.
 
-Each consenting teammate runs a tiny sync script. It uploads their Claude Code sessions, from agreed project folders only, to the team owner's TEAMSYNQ server. When the owner's machine is offline, sessions wait on the teammate's machine and upload once it is back (store-and-forward). The owner can see who worked on what, and when.
-
-Standalone self-hosted Python server and opt-in teammate sync client. The default server port is 8710.
+Each consenting teammate runs a small sync script. It uploads their Claude Code sessions, from agreed project folders only, to the team owner's TEAMSYNQ server. If the owner's machine is off, sessions wait on the teammate's machine and upload once it is back (store-and-forward). The owner can then see who worked on what and when, and read any session in full.
 
 ## Principles
 
-- **Consent first.** Only sessions inside the folders a teammate agreed to, and only from the setup date onward, are ever read or uploaded.
-- **Self-hosted.** Data stays on the owner's machine, reached over a private network such as Tailscale. Nothing goes to third parties.
-- **Secrets redacted.** Every transcript is redacted before it is stored.
-- **One login per teammate.** Each teammate gets their own key, which the owner can revoke.
+- **Consent first.** Only sessions inside the folders a teammate agreed to, and only from the setup date onward, are ever read or uploaded. Helper-agent (subagent) files are never sent.
+- **Self-hosted.** Data stays on the owner's machine, reached over a private network such as [Tailscale](https://tailscale.com). Nothing goes to any third party.
+- **Secrets redacted.** API keys, tokens, passwords and private keys are replaced with `[REDACTED]` before anything is stored.
+- **One key per teammate.** Each teammate gets their own key, which the owner can replace or revoke at any time.
 
-## Quick start
+## Quick start (owner)
 
-Install dependencies with `pip install -r requirements.txt`. Run `python scripts/teamsynq.py serve`; the server uses `~/.teamsynq` by default. Reach remote hosts only through a private network such as Tailscale. See [docs/SETUP.md](docs/SETUP.md) for owner and teammate setup.
+```bash
+pip install -r requirements.txt
+python scripts/teamsynq.py up                       # starts the server on 127.0.0.1:8710
+python scripts/teamsynq.py project add web --name "Web app" --remote https://github.com/example/web
+python scripts/teamsynq.py member kit alex --name "Alex" --server http://<tailscale-ip>:8710 \
+    --home C:/Users/alex --folder C:/Users/alex/code/web
+```
+
+Send the kit folder it prints to the teammate privately; it contains their key.
+To let teammates reach you, start the server with `TEAMSYNQ_HOST` set to your Tailscale IP. Once the server is reachable on a network, every request needs a key.
+
+## Quick start (teammate)
+
+1. Copy the kit folder to `~/.teamsynq-sync`.
+2. Run `python teamsynq_sync.py print-hooks` there, and merge the JSON it prints into `~/.claude/settings.json`.
+3. Set `"cleanupPeriodDays": 365` in the same file, so Claude Code keeps sessions until they're sent.
+
+## Reviewing work (owner)
+
+```bash
+python scripts/teamsynq.py activity --since 2026-01-01      # who did what, newest first
+python scripts/teamsynq.py show alex <session-id> [--full]  # summary, files edited, full redacted transcript
+```
+
+See [docs/SETUP.md](docs/SETUP.md) for the full guide. TEAMSYNQ grew out of the team-sync work in AIVORA and runs fully independently of it.

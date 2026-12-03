@@ -13,7 +13,7 @@ import urllib.error
 import urllib.request
 
 HOME = pathlib.Path.home()
-ROOT = HOME / ".teamsynq"
+ROOT = HOME / ".teamsynq-sync"
 CONFIG, STATE = ROOT / "config.json", ROOT / "state.json"
 LOG = ROOT / "sync.log"
 DEADLINE = 18
