@@ -11,8 +11,6 @@ from . import config
 
 _CHECKS = [
     ("an Indian PAN", re.compile(r"\b[A-Z]{5}\d{4}[A-Z]\b", re.I)),
-    ("an obfuscated email address", re.compile(
-        r"(?i)\b[\w.+-]+\s*(?:@|\[at\]|\(at\)|\bat\b)\s*[\w-]+\s*(?:\.|\[dot\]|\(dot\)|\bdot\b)\s*[a-z]{2,}\b")),
     ("an amount of money", re.compile(
         r"(?i)\b(?:\d[\d,.]*|zero|one|two|three|four|five|six|seven|eight|nine|ten|"
         r"eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|"
