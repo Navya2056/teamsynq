@@ -215,6 +215,9 @@ def create_app(host: str = None, require_keys: bool = None) -> FastAPI:
         except (ValueError, KeyError, TypeError) as exc:
             raise HTTPException(422, f"Invalid session payload: {exc}")
         safe = redact(transcript)
+        terms = [str(term).casefold() for term in (config.CONFIDENTIAL_TERMS or []) if str(term).strip()]
+        if any(term in safe.casefold() for term in terms):
+            raise HTTPException(422, f"Session {sid} contains a confidential term")
         if not safe.strip():
             raise HTTPException(422, "Transcript is empty")
         for line in safe.splitlines():

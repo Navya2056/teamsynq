@@ -186,9 +186,11 @@ function renderReport() {
   const r = state.report;
   if (!r) return;
   const t = r.totals;
+  const zone = r.timezone || "UTC";
+  const fmtZone = (value) => new Intl.DateTimeFormat(undefined, { timeZone: zone, dateStyle: "medium" }).format(new Date(value));
   const end = new Date(new Date(r.end) - 1);
-  $("r-range").textContent = (r.period === "week" ? `${fmtDay(r.start)} – ${fmtDay(end.toISOString())}` : fmtDay(r.start))
-    + (r.team_project ? ` · ${r.team_project.name}` : "") + " · UTC";
+  $("r-range").textContent = (r.period === "week" ? `${fmtZone(r.start)} – ${fmtZone(end)}` : fmtZone(r.start))
+    + (r.team_project ? ` · ${r.team_project.name}` : "") + ` · ${zone}`;
   $("r-tiles").replaceChildren(tile(t.tasks_done, "Tasks done"), tile(t.tasks_open, `Open tasks (${t.tasks_blocked} blocked)`),
     tile(t.sessions, "Claude sessions"), tile(t.approvals_pending, "Approvals waiting"));
   const people = r.people.filter((p) => p.sessions || p.tasks_done.length || p.tasks_in_progress.length || p.messages_sent);

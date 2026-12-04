@@ -182,7 +182,7 @@ def cmd_report(a):
     t = r["totals"]
     title = "Week" if a.week else "Day"
     last_day = (datetime.fromisoformat(r["end"]) - timedelta(days=1)).date().isoformat()
-    print(f"{title} report {r['start'][:10]}" + (f" to {last_day}" if a.week else "") + " (UTC)"
+    print(f"{title} report {r['start'][:10]}" + (f" to {last_day}" if a.week else "") + f" ({r.get('timezone', 'UTC')})"
           + (f"  ({r['team_project']['name']})" if r.get("team_project") else ""))
     print(f"  {n(t['sessions'], 'session')}, {n(t['tasks_done'], 'task')} done, {t['tasks_open']} open "
           f"({t['tasks_blocked']} blocked), {n(t['messages'], 'message')}, {t['approvals_pending']} approvals pending, "

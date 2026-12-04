@@ -209,27 +209,36 @@ def test_upload_withholds_confidential_summary_fields(client, owner, monkeypatch
     assert detail["summary"]["first_request"] == "[withheld: looked confidential]"
 
 
+def test_upload_rejects_confidential_terms(client, owner, monkeypatch):
+    from teamsynq import config
+    monkeypatch.setattr(config, "CONFIDENTIAL_TERMS", ["Acme Villa"])
+    _, token = _member(client, owner)
+    response = _upload(client, token, sid="villa-session", transcript=_event("Visited Acme Villa"))
+    assert response.status_code == 422 and "villa-session" in response.text
+    assert "Acme Villa" not in response.text
+
+
 def test_summary_withholds_confidential_metadata_and_paths(client, owner, monkeypatch):
     from teamsynq import config
-    monkeypatch.setattr(config, "CONFIDENTIAL_TERMS", ["Acme"])
+    monkeypatch.setattr(config, "CONFIDENTIAL_TERMS", [])
     mid, token = _member(client, owner)
     transcript = "\n".join([
         json.dumps({"type": "user", "message": {"content": [
-            {"type": "text", "text": "Please review Acme"}]}}),
+            {"type": "text", "text": "Call the client on +91 98765 43210"}]}}),
         json.dumps({"type": "assistant", "type2": "unused", "message": {"content": [
-            {"type": "tool_use", "name": "Edit", "input": {"file_path": "C:/Users/sam/clients/Acme/quote.xlsx"}},
-            {"type": "tool_use", "name": "Edit", "input": {"file_path": "acme-plan.docx"}}]}}),
+            {"type": "tool_use", "name": "Edit", "input": {"file_path": "C:/Users/sam/clients/x/quote.xlsx"}},
+            {"type": "tool_use", "name": "Edit", "input": {"file_path": "client-ABCDE1234F.xlsx"}}]}}),
     ])
     transcript = json.dumps({"type": "user", "message": {"content": [
-        {"type": "text", "text": "Please review Acme"}]}})
+        {"type": "text", "text": "Call the client on +91 98765 43210"}]}})
     transcript += "\n" + json.dumps({"type": "assistant", "message": {"content": [
-        {"type": "tool_use", "name": "Edit", "input": {"file_path": "C:/Users/sam/clients/Acme/quote.xlsx"}},
-        {"type": "tool_use", "name": "Edit", "input": {"file_path": "acme-plan.docx"}}]}})
+        {"type": "tool_use", "name": "Edit", "input": {"file_path": "C:/Users/sam/clients/x/quote.xlsx"}},
+        {"type": "tool_use", "name": "Edit", "input": {"file_path": "client-ABCDE1234F.xlsx"}}]}})
     assert _upload(client, token, transcript=transcript).status_code == 200
     rows = client.get(f"/api/v1/activity?member={mid}", headers=owner).json()
     assert rows[0]["title"] == "[withheld: looked confidential]"
     assert rows[0]["files_edited"] == ["quote.xlsx", "[withheld file name]"]
-    assert "C:/Users/sam/clients/Acme" not in json.dumps(rows)
+    assert "C:/Users/sam/clients/x" not in json.dumps(rows)
 
 
 def test_network_bind_requires_a_key_except_health(owner):

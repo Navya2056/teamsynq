@@ -5,10 +5,12 @@ the owner joins the team as a member like everyone else. Text that looks confide
 """
 import json
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, Header, HTTPException
 
 from .auth import _bearer, is_owner, member_for_token, require_owner_key
+from . import config
 from .confidential import check
 from .db import SessionLocal
 from .models import Intro, Member, Message, Project, Setting, ShareRequest, Task, TeamSession
@@ -424,18 +426,30 @@ def revise(request_id: int, body: dict, a: Actor = Depends(member_only)):
 
 
 # ------------------------------------------------------------------ reports
+def _report_timezone():
+    try:
+        ZoneInfo(config.TIMEZONE)
+        return config.TIMEZONE
+    except (ZoneInfoNotFoundError, TypeError):
+        return "UTC"
+
+
 def _window(period: str, date: str = None):
     try:
-        day = datetime.fromisoformat(date).date() if date else datetime.now(timezone.utc).date()
+        zone = ZoneInfo(_report_timezone())
+    except ZoneInfoNotFoundError:
+        zone = ZoneInfo("UTC")
+    try:
+        day = datetime.fromisoformat(date).date() if date else datetime.now(zone).date()
     except ValueError:
         raise HTTPException(422, "date must look like 2026-12-04")
     if period == "day":
-        start = datetime(day.year, day.month, day.day, tzinfo=timezone.utc)
-        return start, start + timedelta(days=1)
+        start = datetime(day.year, day.month, day.day, tzinfo=zone)
+        return start.astimezone(timezone.utc), (start + timedelta(days=1)).astimezone(timezone.utc)
     if period == "week":
         monday = day - timedelta(days=day.weekday())
-        start = datetime(monday.year, monday.month, monday.day, tzinfo=timezone.utc)
-        return start, start + timedelta(days=7)
+        start = datetime(monday.year, monday.month, monday.day, tzinfo=zone)
+        return start.astimezone(timezone.utc), (start + timedelta(days=7)).astimezone(timezone.utc)
     raise HTTPException(422, "period must be 'day' or 'week'")
 
 
@@ -481,6 +495,7 @@ def report(period: str = "day", date: str = None, a: Actor = Depends(actor)):
                 "messages_sent": len(sent)})
         return {
             "period": period, "start": start.isoformat(), "end": end.isoformat(),
+            "timezone": _report_timezone(),
             "team_project": team_project(db),
             "totals": {
                 "sessions": len(sessions), "messages": len(msgs),
