@@ -277,7 +277,8 @@ def sync(hook=False, detach=False):
 
 
 APPROVAL_TOOLS = ["mcp__teamsynq__approve_request", "mcp__teamsynq__deny_request",
-                  "mcp__teamsynq__request_changes"]
+                  "mcp__teamsynq__request_changes", "mcp__teamsynq__revise_request",
+                  "mcp__teamsynq__request_approval"]
 
 
 def print_hooks():

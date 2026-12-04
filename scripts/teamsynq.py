@@ -53,7 +53,7 @@ Only sessions inside the folders listed in `config.json`, started after its `sin
    (keep anything already there). It adds:
    - the sync hooks, which run in the background and never slow Claude Code down
      (this kit was made for `{home}`; its hook command is `{hook_command}`);
-   - an "ask" rule for approve_request, deny_request and request_changes, so approving or refusing a teammate's request is always
+    - "ask" rules for request_approval, approve_request, deny_request, request_changes and revise_request, so requests and decisions
      your own click in Claude Code's permission prompt, never your Claude's decision;
    - `"cleanupPeriodDays": 365`, so sessions wait safely while the owner's PC is off.
    Don't run Claude Code in "bypass permissions" mode for team work: it would skip those approval prompts.

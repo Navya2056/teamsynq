@@ -262,7 +262,8 @@ def test_print_hooks_asks_before_approvals(capsys):
     out = capsys.readouterr()
     settings = json.loads(out.out)
     assert settings["permissions"]["ask"] == ["mcp__teamsynq__approve_request", "mcp__teamsynq__deny_request",
-                                              "mcp__teamsynq__request_changes"]
+                                              "mcp__teamsynq__request_changes", "mcp__teamsynq__revise_request",
+                                              "mcp__teamsynq__request_approval"]
     assert settings["cleanupPeriodDays"] == 365 and "claude mcp add teamsynq" in out.err
 
 

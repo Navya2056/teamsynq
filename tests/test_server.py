@@ -27,9 +27,9 @@ def _upload(client, token, sid="session-one", transcript=None, project=None, **e
 
 def test_member_key_cannot_use_owner_endpoints(client, owner):
     _, token = _member(client, owner)
-    for method, path in (("GET", "/api/v1/members"), ("GET", "/api/v1/activity"), ("GET", "/api/v1/projects"),
-                         ("POST", "/api/v1/members")):
+    for method, path in (("GET", "/api/v1/members"), ("GET", "/api/v1/activity"), ("GET", "/api/v1/projects")):
         assert client.request(method, path, headers=auth(token), json={}).status_code == 401
+    assert client.post("/api/v1/members", headers=auth(token), json={}).status_code == 403
 
 
 def test_owner_key_cannot_upload_and_bad_keys_rejected(client, owner):
@@ -54,7 +54,7 @@ def test_upload_redacts_and_records_summary(client, owner, data_dir):
     assert len(rows) == 1
     row = rows[0]
     assert row["files_edited"] == ["/work/example-repo/app.py"] and row["request_count"] == 1
-    assert row["started_at"] == "2026-01-02T00:00:00Z" and row["ended_at"] == "2026-01-02T00:05:00Z"
+    assert row["started_at"] == "2026-01-02T00:00:00+00:00" and row["ended_at"] == "2026-01-02T00:05:00+00:00"
     detail = client.get(f"/api/v1/sessions/{mid}/session-one", headers=owner).json()
     assert detail["summary"]["last_message"] == "Done." and "[REDACTED]" in detail["transcript"]
 
@@ -143,6 +143,65 @@ def test_activity_filters(client, owner):
     _upload(client, token, sid="new", transcript=_event(ts="2026-06-01T00:00:00Z"))
     rows = client.get(f"/api/v1/activity?member={mid}&since=2026-01-01", headers=owner).json()
     assert [r["session_id"] for r in rows] == ["new"]
+
+
+def test_activity_since_normalizes_offset_timestamps(client, owner):
+    mid, token = _member(client, owner)
+    _upload(client, token, sid="z-time", transcript=_event(ts="2026-01-01T00:00:00Z"))
+    _upload(client, token, sid="offset-time", transcript=_event(ts="2026-01-01T06:00:00+05:30"))
+    rows = client.get(f"/api/v1/activity?member={mid}&since=2026-01-01T00:30:00Z", headers=owner).json()
+    assert {r["session_id"] for r in rows} == {"offset-time"}
+
+
+def test_dashboard_token_is_read_only(client, owner):
+    code = client.post("/api/v1/dashboard/code", headers=owner).json()["code"]
+    token = client.post("/api/v1/dashboard/login", json={"code": code}).json()["token"]
+    dash = auth(token)
+    mid, _ = _member(client, owner, "dash-test-member")
+    pid = "dash-test-project"
+    assert client.post("/api/v1/projects", headers=owner, json={"id": pid, "name": "Example"}).status_code == 200
+    mutations = [
+        ("POST", "/api/v1/members", {"id": "dash-created", "name": "Example"}),
+        ("POST", f"/api/v1/members/{mid}/revoke", {}),
+        ("POST", f"/api/v1/members/{mid}/rotate", {}),
+        ("POST", "/api/v1/projects", {"id": "dash-project", "name": "Example"}),
+        ("DELETE", f"/api/v1/projects/{pid}", {}),
+        ("PUT", "/api/v1/team/project", {"id": pid}),
+        ("POST", "/api/v1/dashboard/code", {}),
+    ]
+    for method, path, body in mutations:
+        assert client.request(method, path, headers=dash, json=body).status_code == 403, path
+    assert client.get("/api/v1/activity", headers=dash).status_code == 200
+    assert client.get("/api/v1/reports", headers=dash).status_code == 200
+
+
+def test_member_ids_require_valid_full_match(client, owner):
+    for mid in (".", "..", "-x"):
+        assert client.post("/api/v1/members", headers=owner, json={"id": mid, "name": "Example"}).status_code == 422
+    for mid in ("alex", "a.b", "x-1"):
+        assert client.post("/api/v1/members", headers=owner,
+                           json={"id": mid, "name": "Example"}).status_code == 200
+
+
+def test_upload_rejects_withheld_tool_input(client, owner, monkeypatch):
+    from teamsynq import config
+    monkeypatch.setattr(config, "WITHHOLD_TOOLS", ["mcp__*crm*"])
+    _, token = _member(client, owner)
+    event = {"type": "assistant", "message": {"content": [
+        {"type": "tool_use", "name": "mcp__acme_crm__get", "input": {"query": "private value"}}]}}
+    response = _upload(client, token, sid="withheld-session", transcript=json.dumps(event))
+    assert response.status_code == 422 and "withheld-session" in response.text
+    assert "private value" not in response.text
+    event["message"]["content"][0]["input"] = {}
+    assert _upload(client, token, sid="empty-input-session", transcript=json.dumps(event)).status_code == 200
+
+
+def test_upload_rejects_confidential_terms(client, owner, monkeypatch):
+    from teamsynq import config
+    monkeypatch.setattr(config, "CONFIDENTIAL_TERMS", ["Acme Villa"])
+    _, token = _member(client, owner)
+    response = _upload(client, token, sid="confidential-session", transcript=_event("Visited Acme Villa"))
+    assert response.status_code == 422 and "confidential-session" in response.text
 
 
 def test_network_bind_requires_a_key_except_health(owner):

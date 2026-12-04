@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Header, HTTPException
 
-from .auth import _bearer, is_owner, member_for_token
+from .auth import _bearer, is_owner, member_for_token, require_owner_key
 from .confidential import check
 from .db import SessionLocal
 from .models import Intro, Member, Message, Project, Setting, ShareRequest, Task, TeamSession
@@ -138,9 +138,7 @@ def overview(a: Actor = Depends(actor)):
 
 
 @router.put("/team/project")
-def set_team_project(body: dict, a: Actor = Depends(actor)):
-    if not a.owner:
-        raise HTTPException(403, "Only the owner sets the team project")
+def set_team_project(body: dict, _=Depends(require_owner_key)):
     db = SessionLocal()
     try:
         pid = text(body, "id")

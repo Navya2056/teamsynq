@@ -16,7 +16,11 @@ Claude Code session ends/starts
 1. **Install:** run `pip install -r requirements.txt`. This needs Python 3.10 or later.
 2. **Start:** run `python scripts/teamsynq.py up`. The data goes to `~/.teamsynq` (owner key, SQLite database, transcripts, kits).
    The owner token file is owner-only on Linux/macOS; on Windows it relies on the user profile folder's permissions.
-   Settings come from environment variables, or from `~/.teamsynq/server.json` (for example `{"host": "100.x.y.z", "port": 8710}`), which is easiest for an always-on server. Environment variables win:
+    Settings come from environment variables, or from `~/.teamsynq/server.json` (for example `{"host": "100.x.y.z", "port": 8710}`), which is easiest for an always-on server. Environment variables win:
+
+    The JSON file also accepts `"withhold_tools": ["mcp__*crm*"]` to reject uploads containing inputs for matching
+    tools, and `"confidential_terms": ["Acme Villa"]` to reject uploads containing those terms. These server-side
+    checks reject the upload even if a teammate's local kit did not withhold it.
 
    | Variable | Default | Meaning |
    |---|---|---|
@@ -57,7 +61,8 @@ Claude Code session ends/starts
    - `dashboard` opens the browser dashboard: activity with filters, each session's conversation and files edited,
      teammates and projects. It is read-only. The command asks the server for a one-time sign-in code (valid 2 minutes,
      usable once) and opens `/dashboard#code=...`; the page swaps it for a browser sign-in that lasts 12 hours, ends
-     when TEAMSYNQ restarts, and can be ended with **Sign out**. The owner key never reaches the browser.
+      when TEAMSYNQ restarts, and can be ended with **Sign out**. Dashboard sign-ins are read-only; changes require
+      the owner key, which stays with the CLI.
      Use `dashboard --print` to get the link instead of opening a browser.
      Tabs: **Reports** (day or week: per-person finished tasks with their reports, work in progress, Claude sessions,
      blocked tasks, approvals waiting), **Board** (tasks by status), **Messages**, **Approvals**, **Sessions**,
@@ -94,9 +99,9 @@ Each teammate's Claude uses these tools: `team_overview`, `introduce`, `send_mes
   without a report; anyone can take an unassigned task; only its creator reassigns or edits it.
 - **Messages:** to one teammate or to everyone. A teammate sees only messages to them, to everyone, or from them.
 - **Approvals:** `request_approval` asks one teammate for consent to use their data (`data`) or act for them
-  (`permission`). Only that teammate decides: approve, deny, or **ask for changes**. `approve_request`,
-  `deny_request` and `request_changes` are in the `ask` list of the printed settings, so Claude Code asks the person
-  to confirm each decision.
+  (`permission`). Only that teammate decides: approve, deny, or **ask for changes**. `request_approval`,
+  `approve_request`, `deny_request`, `request_changes` and `revise_request` are in the `ask` list of the printed
+  settings, so Claude Code asks the person to confirm each request or decision.
 - **Changes:** with `request_changes` the teammate writes what to change (required), and can also put it on the
   board as a task for the requester. The requester's Claude sees it in `team_overview`, helps its person make the
   changes, then calls `revise_request` with a short "what changed". The request goes back to the same teammate as the

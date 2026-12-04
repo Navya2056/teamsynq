@@ -275,18 +275,32 @@ def create_app(host: str = None, require_keys: bool = None) -> FastAPI:
     def activity(member: str = None, project: str = None, since: str = None, _=Depends(require_owner)):
         db = SessionLocal()
         try:
-            when = func.coalesce(TeamSession.ended_at, TeamSession.started_at)
             q = db.query(TeamSession)
             if member:
                 q = q.filter(TeamSession.member_id == member)
             if project:
                 q = q.filter(TeamSession.project_id == project)
+            when = func.coalesce(TeamSession.ended_at, TeamSession.started_at)
+            rows = q.order_by(when.desc()).all()
             if since:
-                q = q.filter(when >= since)
+                try:
+                    cutoff = datetime.fromisoformat(since.replace("Z", "+00:00"))
+                    if not cutoff.tzinfo:
+                        cutoff = cutoff.replace(tzinfo=timezone.utc)
+                    cutoff = cutoff.astimezone(timezone.utc)
+                except ValueError:
+                    raise HTTPException(422, "since must be an ISO timestamp")
+                def session_time(value):
+                    if not value:
+                        return None
+                    if isinstance(value, str):
+                        value = datetime.fromisoformat(value.replace("Z", "+00:00"))
+                    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+                rows = [r for r in rows if (value := session_time(r.ended_at or r.started_at)) and value >= cutoff]
             return [{"member_id": r.member_id, "session_id": r.session_id, "project_id": r.project_id,
                      "title": r.title, "started_at": r.started_at, "ended_at": r.ended_at,
                      "files_edited": json.loads(r.files or "[]"), "request_count": r.request_count}
-                    for r in q.order_by(when.desc())]
+                    for r in rows]
         finally:
             db.close()
 
