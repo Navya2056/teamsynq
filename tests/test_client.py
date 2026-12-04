@@ -208,6 +208,31 @@ def test_sync_filters_events_by_since_and_folders(tmp_path, monkeypatch):
     assert by_id["moves"]["ended_at"] == "2026-01-02T03:00:00Z"
 
 
+def test_withheld_result_is_stripped_even_when_its_call_is_before_since(tmp_path, monkeypatch):
+    m = _client()
+    allowed = tmp_path / "allowed"
+    allowed.mkdir()
+    _isolated(m, tmp_path, {"server_url": "http://unit.invalid", "token": "placeholder",
+                           "include_folders": [str(allowed)], "since": "2026-01-02T00:00:00Z",
+                           "withhold_tools": ["mcp__*crm*"], "withhold_label": "CRM"})
+    events = [
+        {"timestamp": "2026-01-01T23:59:59Z", "cwd": str(allowed), "type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": "t1", "name": "mcp__acme_crm__quote", "input": {"q": "secret quote"}}]}},
+        {"timestamp": "2026-01-02T00:00:01Z", "cwd": str(allowed), "type": "user",
+         "toolUseResult": "Client total 999", "message": {"content": [
+             {"type": "tool_result", "tool_use_id": "t1", "content": "Client total 999"}]}},
+    ]
+    p = tmp_path / "boundary.jsonl"
+    p.write_text("\n".join(json.dumps(e) for e in events), encoding="utf-8")
+    m.candidates = lambda cfg: [(p, p.read_text(encoding="utf-8"), str(allowed), "2026-01-01T23:59:59Z")]
+    uploads = []
+    monkeypatch.setattr(m, "request", lambda url, token, body=None, timeout=4: uploads.append(body) or {})
+    m.sync()
+    body = next(b for b in uploads if b)
+    assert "Client total 999" not in body["transcript"] and "secret quote" not in body["transcript"]
+    assert "CRM data withheld" in body["transcript"]
+
+
 def test_print_hooks_uses_absolute_path_and_detach(tmp_path, monkeypatch, capsys):
     m = _client()
     monkeypatch.setattr(m.pathlib.Path, "resolve", lambda self: tmp_path / "teamsynq_sync.py")

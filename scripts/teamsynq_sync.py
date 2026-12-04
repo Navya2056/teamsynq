@@ -206,6 +206,9 @@ def _sync(hook=False):
                 cutoff = datetime.datetime.fromisoformat(cfg["since"].replace("Z", "+00:00")).timestamp()
                 kept, event_times = [], []
                 event_cwd = ""
+                # Strip private tools over the whole session first, so a result whose call falls outside the
+                # shared window is still recognised and withheld.
+                text = withhold(text, cfg.get("withhold_tools") or [], cfg.get("withhold_label") or "private tool")
                 for line in text.splitlines():
                     try:
                         event = json.loads(line)
@@ -227,8 +230,7 @@ def _sync(hook=False):
                 if not kept:
                     state[key] = {"size": st.st_size, "mtime": st.st_mtime}
                     continue
-                text = withhold("\n".join(kept) + ("\n" if text.endswith("\n") else ""),
-                                cfg.get("withhold_tools") or [], cfg.get("withhold_label") or "private tool")
+                text = "\n".join(kept) + ("\n" if text.endswith("\n") else "")
                 body = {"session_id": p.stem, "project": {"name": pathlib.Path(cwd).name, "remote": remote},
                         "cwd": cwd, "started_at": event_times[0] if event_times else None,
                         "ended_at": event_times[-1] if event_times else None, "transcript": text}
