@@ -22,13 +22,14 @@ ID_RE = re.compile(r"[A-Za-z0-9._-]{1,120}")
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 
 
-def create_app(host: str = None) -> FastAPI:
+def create_app(host: str = None, require_keys: bool = None) -> FastAPI:
     host = host or config.HOST
+    require_keys = config.REQUIRE_KEYS if require_keys is None else require_keys
     owner_token()  # create the owner key on first start so the CLI can use it right away
     app = FastAPI(title="TEAMSYNQ")
 
-    if host not in LOOPBACK:
-        # Reachable from the network: every request except /health needs the owner's or a member's key.
+    if host not in LOOPBACK or require_keys:
+        # Reachable from the network (directly or through a tunnel): every request except /health needs the owner's or a member's key.
         @app.middleware("http")
         async def network_guard(request: Request, call_next):
             if request.url.path != "/health":

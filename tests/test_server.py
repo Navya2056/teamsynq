@@ -123,6 +123,14 @@ def test_network_bind_requires_a_key_except_health(owner):
     assert _upload(c, token).status_code == 200
 
 
+def test_loopback_behind_a_tunnel_still_requires_a_key(owner):
+    from teamsynq.server import create_app
+    c = TestClient(create_app(host="127.0.0.1", require_keys=True))
+    assert c.get("/health").status_code == 200
+    assert c.get("/api/v1/activity").status_code == 401
+    assert c.get("/api/v1/activity", headers=owner).status_code == 200
+
+
 def test_owner_key_file_created_and_not_logged(data_dir, caplog):
     from teamsynq.auth import owner_token
     token = owner_token()
