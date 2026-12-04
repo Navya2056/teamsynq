@@ -81,8 +81,17 @@ def server_up() -> bool:
         return False
 
 
+def server_python() -> str:
+    """python.exe rather than pythonw.exe on Windows: firewall rules usually name python.exe, and the detached
+    server opens no window either way."""
+    exe = Path(sys.executable)
+    if exe.name.lower() == "pythonw.exe" and exe.with_name("python.exe").exists():
+        return str(exe.with_name("python.exe"))
+    return sys.executable
+
+
 def uvicorn_cmd():
-    return [sys.executable, "-m", "uvicorn", "teamsynq.server:app", "--host", HOST, "--port", PORT]
+    return [server_python(), "-m", "uvicorn", "teamsynq.server:app", "--host", HOST, "--port", PORT]
 
 
 # ---------------------------------------------------------------- commands
