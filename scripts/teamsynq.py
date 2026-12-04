@@ -45,7 +45,7 @@ KIT_README = """# TEAMSYNQ kit
 This folder connects your Claude Code to the team: your Claude can introduce you, message the other teammates'
 Claudes, take and report on tasks, and ask for (or give) approval before anyone's data is used. Your Claude Code
 sessions in the agreed folders are also shared with the team owner.
-Only sessions inside the folders listed in `config.json`, started after its `since` date, are ever read or uploaded.{withheld}
+Only events inside the folders listed in `config.json` and after its `since` date are uploaded, even within a session.{withheld}
 
 1. Install Python 3 if it is not already installed.
 2. Copy this whole folder to `{home}/.teamsynq-sync`.

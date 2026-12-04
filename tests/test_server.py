@@ -198,13 +198,24 @@ def test_upload_rejects_withheld_tool_input(client, owner, monkeypatch):
 
 def test_upload_withholds_confidential_summary_fields(client, owner, monkeypatch):
     from teamsynq import config
-    monkeypatch.setattr(config, "CONFIDENTIAL_TERMS", ["Acme"])
+    monkeypatch.setattr(config, "CONFIDENTIAL_TERMS", [])
     mid, token = _member(client, owner)
     response = _upload(client, token, sid="confidential-session",
-                       transcript=_event("Please review Acme quote"))
+                       transcript=_event("Call the client on +91 98765 43210"))
     assert response.status_code == 200
     row = client.get(f"/api/v1/activity?member={mid}", headers=owner).json()[0]
     assert row["title"] == "[withheld: looked confidential]"
+    transcript = "\n".join([
+        _event("Call the client on +91 98765 43210"),
+        json.dumps({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "name": "Edit", "input": {"file_path": "C:/Users/sam/clients/x/quote.xlsx"}},
+            {"type": "tool_use", "name": "Edit", "input": {
+                "file_path": "C:/Users/sam/clients/x/client-ABCDE1234F.xlsx"}}]}}),
+    ])
+    assert _upload(client, token, sid="paths-session", transcript=transcript).status_code == 200
+    rows = client.get(f"/api/v1/activity?member={mid}", headers=owner).json()
+    assert rows[1]["files_edited"] == ["quote.xlsx", "[withheld file name]"]
+    assert "C:/Users" not in json.dumps(rows)
     detail = client.get(f"/api/v1/sessions/{mid}/confidential-session", headers=owner).json()
     assert detail["summary"]["first_request"] == "[withheld: looked confidential]"
 

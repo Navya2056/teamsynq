@@ -26,14 +26,16 @@ def _isolated(m, tmp_path, cfg=None):
     m.LOCK = m.ROOT / "sync.lock"
     m.ROOT.mkdir(parents=True, exist_ok=True)
     m.CONFIG.write_text(json.dumps(cfg or {"server_url": "http://unit.invalid", "token": "placeholder",
-                                           "include_folders": [], "since": "2025-01-01T00:00:00Z"}), encoding="utf-8")
+                                           "include_folders": [str(tmp_path)], "since": "2025-01-01T00:00:00Z"}), encoding="utf-8")
 
 
 def _fake_files(m, tmp_path, names):
     files = [tmp_path / n for n in names]
     for f in files:
         f.write_text("{}", encoding="utf-8")
-    m.candidates = lambda cfg: [(p, "{}", str(tmp_path), "2026-01-01T00:00:00Z") for p in files]
+    transcript = json.dumps({"cwd": str(tmp_path), "timestamp": "2026-01-01T00:00:00Z",
+                             "type": "user", "message": {"content": []}})
+    m.candidates = lambda cfg: [(p, transcript, str(tmp_path), "2026-01-01T00:00:00Z") for p in files]
     return files
 
 
@@ -140,7 +142,9 @@ def test_oversized_session_skipped_without_sending(tmp_path, monkeypatch):
     _isolated(m, tmp_path)
     p = tmp_path / "large.jsonl"
     p.write_text("x", encoding="utf-8")
-    m.candidates = lambda cfg: [(p, "x" * m.MAX_UPLOAD, str(tmp_path), "2026-01-01T00:00:00Z")]
+    huge = json.dumps({"cwd": str(tmp_path), "timestamp": "2026-01-01T00:00:00Z",
+                       "type": "user", "message": {"content": [{"type": "text", "text": "x" * m.MAX_UPLOAD}]}})
+    m.candidates = lambda cfg: [(p, huge, str(tmp_path), "2026-01-01T00:00:00Z")]
 
     def req(url, token, body=None, timeout=4):
         assert body is None, "oversized session must not be uploaded"
@@ -160,6 +164,48 @@ def test_unchanged_files_not_reuploaded(tmp_path, monkeypatch):
     m.sync()
     m.sync()
     assert len([b for b in uploads if b]) == 1
+
+
+def test_sync_filters_events_by_since_and_folders(tmp_path, monkeypatch):
+    m = _client()
+    allowed, outside = tmp_path / "allowed", tmp_path / "outside"
+    allowed.mkdir()
+    outside.mkdir()
+    _isolated(m, tmp_path, {"server_url": "http://unit.invalid", "token": "placeholder",
+                           "include_folders": [str(allowed)], "since": "2026-01-02T00:00:00Z"})
+
+    def event(ts, cwd=None, text="event"):
+        obj = {"timestamp": ts, "type": "user", "message": {"content": [{"type": "text", "text": text}]}}
+        if cwd is not None:
+            obj["cwd"] = str(cwd)
+        return json.dumps(obj)
+
+    sessions = [
+        ("continues", [event("2026-01-01T23:00:00Z", allowed, "old"),
+                       event("2026-01-02T01:00:00Z", None, "new")]),
+        ("moves", [event("2026-01-02T01:00:00Z", allowed, "kept"),
+                   event("2026-01-02T02:00:00Z", outside, "private"),
+                   event("2026-01-02T03:00:00Z", allowed, "also kept")]),
+        ("expired", [event("2026-01-01T20:00:00Z", allowed, "old only")]),
+    ]
+    paths = []
+    for sid, events in sessions:
+        p = tmp_path / f"{sid}.jsonl"
+        p.write_text("\n".join(events), encoding="utf-8")
+        paths.append(p)
+    m.candidates = lambda cfg: [(p, p.read_text(encoding="utf-8"), str(allowed),
+                                  "2026-01-01T23:00:00Z") for p in paths]
+    uploads = []
+    monkeypatch.setattr(m, "request", lambda url, token, body=None, timeout=4: uploads.append(body) or {})
+    m.sync()
+    by_id = {b["session_id"]: b for b in uploads if b}
+    assert set(by_id) == {"continues", "moves"}
+    assert "old" not in by_id["continues"]["transcript"] and "new" in by_id["continues"]["transcript"]
+    assert by_id["continues"]["started_at"] == by_id["continues"]["ended_at"] == "2026-01-02T01:00:00Z"
+    assert "private" not in by_id["moves"]["transcript"]
+    assert "kept" in by_id["moves"]["transcript"] and "also kept" in by_id["moves"]["transcript"]
+    assert by_id["moves"]["started_at"] == "2026-01-02T01:00:00Z"
+    assert by_id["moves"]["ended_at"] == "2026-01-02T03:00:00Z"
 
 
 def test_print_hooks_uses_absolute_path_and_detach(tmp_path, monkeypatch, capsys):

@@ -132,20 +132,24 @@ def candidates(cfg):
             text = p.read_text(encoding="utf-8", errors="replace")
             first = None
             cwd = ""
+            eligible = False
             for line in text.splitlines():
                 try:
                     ev = json.loads(line)
                 except ValueError:
                     continue
                 if isinstance(ev, dict):
-                    cwd = cwd or ev.get("cwd") or ""
+                    cwd = ev.get("cwd") or cwd
                     ts = ev.get("timestamp")
                     if ts and first is None:
                         first = ts
-            if not cwd or not inside(cwd, folders) or not first:
-                continue
-            stamp = datetime.datetime.fromisoformat(first.replace("Z", "+00:00")).timestamp()
-            if stamp >= cutoff:
+                    try:
+                        stamp = datetime.datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp() if ts else None
+                    except (ValueError, TypeError):
+                        stamp = None
+                    if cwd and inside(cwd, folders) and (stamp is None or stamp >= cutoff):
+                        eligible = True
+            if eligible and first:
                 result.append((p, text, cwd, first))
         except (OSError, ValueError, TypeError):
             continue
@@ -198,9 +202,36 @@ def _sync(hook=False):
                         remote = result.stdout.strip()
                 except Exception:
                     pass
-                text = withhold(text, cfg.get("withhold_tools") or [], cfg.get("withhold_label") or "private tool")
+                folders = [str(pathlib.Path(x).expanduser().resolve()) for x in cfg.get("include_folders", [])]
+                cutoff = datetime.datetime.fromisoformat(cfg["since"].replace("Z", "+00:00")).timestamp()
+                kept, event_times = [], []
+                event_cwd = ""
+                for line in text.splitlines():
+                    try:
+                        event = json.loads(line)
+                    except ValueError:
+                        continue
+                    if not isinstance(event, dict):
+                        continue
+                    event_cwd = event.get("cwd") or event_cwd
+                    ts = event.get("timestamp")
+                    try:
+                        stamp = datetime.datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp() if ts else None
+                    except (ValueError, TypeError):
+                        stamp = None
+                    if (stamp is not None and stamp < cutoff) or not event_cwd or not inside(event_cwd, folders):
+                        continue
+                    kept.append(json.dumps(event))
+                    if ts:
+                        event_times.append(ts)
+                if not kept:
+                    state[key] = {"size": st.st_size, "mtime": st.st_mtime}
+                    continue
+                text = withhold("\n".join(kept) + ("\n" if text.endswith("\n") else ""),
+                                cfg.get("withhold_tools") or [], cfg.get("withhold_label") or "private tool")
                 body = {"session_id": p.stem, "project": {"name": pathlib.Path(cwd).name, "remote": remote},
-                        "cwd": cwd, "started_at": first, "ended_at": None, "transcript": text}
+                        "cwd": cwd, "started_at": event_times[0] if event_times else None,
+                        "ended_at": event_times[-1] if event_times else None, "transcript": text}
                 payload_size = len(json.dumps(body).encode())
                 if payload_size > MAX_UPLOAD:
                     reason = "413 body exceeds 20 MB limit"

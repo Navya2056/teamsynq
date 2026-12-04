@@ -67,7 +67,8 @@ Claude Code session ends/starts
      Tabs: **Reports** (day or week: per-person finished tasks with their reports, work in progress, Claude sessions,
      blocked tasks, approvals waiting), **Board** (tasks by status), **Messages**, **Approvals**, **Sessions**,
      **Teammates** (with each one's intro) and **Projects**. The owner reads; only teammates' Claudes post.
-   - `report [--week] [--date YYYY-MM-DD]` prints the same report in the terminal. Days and weeks are in UTC.
+    - `report [--week] [--date YYYY-MM-DD]` prints the same report in the terminal. Days and weeks use the
+      `timezone` setting in `server.json` (an IANA timezone name; defaults to `UTC`).
    - `status` shows the counts of members, projects and sessions.
    - `activity [--member] [--project] [--since]` lists sessions, newest first.
    - `show <member> <session-id> [--full]` shows one session.
@@ -118,8 +119,8 @@ Each teammate's Claude uses these tools: `team_overview`, `introduce`, `send_mes
 - the project's git remote and folder name
 
 **Never collected:**
-- sessions outside the `include_folders` listed in `config.json`
-- sessions that started before `since`
+- events outside the `include_folders` listed in `config.json`, including events in an otherwise shared session
+- events before `since`, including earlier events in a session that continues after setup
 - subagent files
 
 Secrets are redacted on the server before storage. The redaction is pattern-based, so treat it as a safety net: don't paste secrets into chats.
