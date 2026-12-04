@@ -188,7 +188,19 @@ def create_app(host: str = None, require_keys: bool = None) -> FastAPI:
     # ------------------------------------------------------------ sessions
     @app.post("/api/v1/sessions")
     async def upload_session(request: Request, member=Depends(current_member)):
-        raw = await request.body()
+        content_length = request.headers.get("content-length")
+        if content_length:
+            try:
+                if int(content_length) > MAX_UPLOAD:
+                    raise HTTPException(413, "Transcript exceeds 20 MB limit")
+            except ValueError:
+                pass
+        chunks = bytearray()
+        async for chunk in request.stream():
+            chunks.extend(chunk)
+            if len(chunks) > MAX_UPLOAD:
+                raise HTTPException(413, "Transcript exceeds 20 MB limit")
+        raw = bytes(chunks)
         if len(raw) > MAX_UPLOAD:
             raise HTTPException(413, "Transcript exceeds 20 MB limit")
         try:
@@ -211,7 +223,7 @@ def create_app(host: str = None, require_keys: bool = None) -> FastAPI:
         try:
             project = match_project(db.query(Project).all(), hint.get("remote"), hint.get("name"), body.get("cwd"))
             row = db.query(TeamSession).filter_by(member_id=member.id, session_id=sid).first()
-            if row and size < row.transcript_size:
+            if row and size <= row.transcript_size:
                 return {"stored": False, "reason": "shorter transcript ignored", "session_id": sid}
             folder = config.DATA_DIR / "sessions" / member.id
             folder.mkdir(parents=True, exist_ok=True)

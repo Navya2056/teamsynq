@@ -1,5 +1,6 @@
 """Owner key (a file in the data folder) and per-member keys (stored only as hashes)."""
 import hashlib
+import os
 import secrets
 import time
 from datetime import datetime, timezone
@@ -22,8 +23,18 @@ def new_token() -> str:
 def owner_token() -> str:
     p = config.DATA_DIR / "owner.token"
     if not p.exists():
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(new_token(), encoding="utf-8")
+        p.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        try:
+            os.chmod(p.parent, 0o700)
+        except OSError:
+            pass
+        fd = os.open(p, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as token_file:
+            token_file.write(new_token())
+        try:
+            os.chmod(p, 0o600)
+        except OSError:
+            pass
     return p.read_text(encoding="utf-8").strip()
 
 

@@ -15,6 +15,7 @@ Claude Code session ends/starts
 
 1. **Install:** run `pip install -r requirements.txt`. This needs Python 3.10 or later.
 2. **Start:** run `python scripts/teamsynq.py up`. The data goes to `~/.teamsynq` (owner key, SQLite database, transcripts, kits).
+   The owner token file is owner-only on Linux/macOS; on Windows it relies on the user profile folder's permissions.
    Settings come from environment variables, or from `~/.teamsynq/server.json` (for example `{"host": "100.x.y.z", "port": 8710}`), which is easiest for an always-on server. Environment variables win:
 
    | Variable | Default | Meaning |
@@ -27,7 +28,7 @@ Claude Code session ends/starts
    On any address other than localhost, every request except `/health` needs the owner key or a member key.
    Never expose TEAMSYNQ to the public internet. Use a private network such as [NetBird](https://netbird.io) or [Tailscale](https://tailscale.com). With NetBird, teammates can join with a single-use setup key and don't need accounts of their own.
 3. **Projects** (optional): `project add <id> --name N --remote <git URL> --folder <folder name>`.
-   Uploads are matched by git remote first, then by folder name: the session's folder or any folder above it, so work
+    Uploads for an existing session replace its transcript only when the new transcript is strictly larger; same-size or smaller uploads are accepted as no-ops. Uploads are matched by git remote first, then by folder name: the session's folder or any folder above it, so work
    in a subfolder of a project folder still counts. Anything unmatched goes to the `inbox` project.
 
    **Recommended layout:** give every teammate one shared folder (for example `C:/Users/<name>/Team`) with one folder

@@ -56,6 +56,19 @@ def test_confidential_details_are_refused(client, team):
         "role": "Sales", "work": "Leads", "access": "Acme CRM login a@acme.example"}).status_code == 422
 
 
+def test_confidential_guard_pan_amount_words_and_obfuscated_email(client, team):
+    from teamsynq.confidential import problems
+    refused = ("PAN ABCDE1234F", "five lakh rupees", "twenty thousand",
+               "name at example dot com", "name [at] example [dot] com",
+               "name (at) example (dot) com")
+    for text in refused:
+        assert problems(text), text
+    allowed = ("tested in the CRM", "meet at 5", "Room B-12", "RJ-45",
+               "at the site", "two rooms", "three tasks done")
+    for text in allowed:
+        assert problems(text) == [], text
+
+
 def test_messages_are_private_to_sender_and_recipient(client, owner, team):
     (a, ah), (b, bh), (c, ch) = team
     client.post("/api/v1/team/messages", headers=ah, json={"to": b, "body": "Can you review the plan?"})
@@ -102,6 +115,9 @@ def test_approvals_only_the_asked_teammate_decides(client, owner, team):
     assert ok.json()["status"] == "approved"
     assert client.post(f"/api/v1/team/requests/{r['id']}/decide", headers=bh,
                        json={"decision": "deny"}).status_code == 409
+    after = client.get(f"/api/v1/team/requests?box=outbox", headers=ah).json()
+    decided = next(item for item in after if item["id"] == r["id"])
+    assert [entry["action"] for entry in decided["history"]] == ["asked", "approved"]
     assert client.post("/api/v1/team/requests", headers=ah, json={"to": a, "what": "self"}).status_code == 404
     assert client.post("/api/v1/team/requests", headers=ah, json={"to": b, "kind": "money", "what": "x"}).status_code == 422
     assert all(x["from"] == a or x["to"] == a for x in client.get("/api/v1/team/requests", headers=ah).json())

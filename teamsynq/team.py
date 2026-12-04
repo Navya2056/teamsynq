@@ -365,6 +365,15 @@ def decide(request_id: int, body: dict, a: Actor = Depends(member_only)):
         if r.status != "pending":
             raise HTTPException(409, "Waiting for the requester's changes" if r.status == "changes_requested"
                                 else f"Already {r.status}")
+        expected_status = r.status
+        changed = db.query(ShareRequest).filter(
+            ShareRequest.id == request_id, ShareRequest.status == expected_status
+        ).update({"status": DECISIONS[decision], "note": note, "decided_at": datetime.now(timezone.utc)},
+                 synchronize_session=False)
+        if not changed:
+            db.rollback()
+            raise HTTPException(409, "Waiting for the requester's changes" if expected_status == "changes_requested"
+                                else f"Already {expected_status}")
         r.status, r.note, r.decided_at = DECISIONS[decision], note, datetime.now(timezone.utc)
         extra = {}
         if decision == "changes" and body.get("make_task"):
@@ -396,8 +405,19 @@ def revise(request_id: int, body: dict, a: Actor = Depends(member_only)):
             raise HTTPException(403, "Only the teammate who asked can revise this request")
         if r.status != "changes_requested":
             raise HTTPException(409, "No changes were asked for" if r.status == "pending" else f"Already {r.status}")
-        r.what, r.why = what or r.what, why or r.why
-        r.status, r.note, r.decided_at, r.round = "pending", "", None, (r.round or 1) + 1
+        expected_status = r.status
+        new_what, new_why = what or r.what, why or r.why
+        new_round = (r.round or 1) + 1
+        changed = db.query(ShareRequest).filter(
+            ShareRequest.id == request_id, ShareRequest.status == expected_status
+        ).update({"what": new_what, "why": new_why, "status": "pending", "note": "",
+                  "decided_at": None, "round": new_round}, synchronize_session=False)
+        if not changed:
+            db.rollback()
+            raise HTTPException(409, "No changes were asked for" if expected_status == "pending"
+                                else f"Already {expected_status}")
+        r.what, r.why = new_what, new_why
+        r.status, r.note, r.decided_at, r.round = "pending", "", None, new_round
         add_history(r, a.id, "revised", changes, what=r.what, round=r.round)
         db.commit()
         return request_dict(r)

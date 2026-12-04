@@ -10,6 +10,17 @@ import re
 from . import config
 
 _CHECKS = [
+    ("an Indian PAN", re.compile(r"\b[A-Z]{5}\d{4}[A-Z]\b", re.I)),
+    ("an obfuscated email address", re.compile(
+        r"(?i)\b[\w.+-]+\s*(?:@|\[at\]|\(at\)|\bat\b)\s*[\w-]+\s*(?:\.|\[dot\]|\(dot\)|\bdot\b)\s*[a-z]{2,}\b")),
+    ("an amount of money", re.compile(
+        r"(?i)\b(?:\d[\d,.]*|zero|one|two|three|four|five|six|seven|eight|nine|ten|"
+        r"eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|"
+        r"twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|"
+        r"million|billion)(?:[\s-]+(?:and[\s-]+)?(?:zero|one|two|three|four|five|six|seven|"
+        r"eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|"
+        r"eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|"
+        r"hundred|thousand|million|billion))*\s+(?:lakh|lakhs|crore|crores|thousand|rupees)\b")),
     ("an email address", re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")),
     ("a link", re.compile(r"(?i)\b(?:https?://|www\.)\S+")),
     ("a phone number", re.compile(r"(?<![\w.])\+?\d(?:[\s-]?\d){9,13}(?![\w.])")),

@@ -70,6 +70,33 @@ def test_reupload_replaces_and_shorter_is_ignored(client, owner):
     assert len(rows) == 1 and rows[0]["request_count"] == 2
 
 
+def test_same_size_reupload_does_not_replace_transcript(client, owner, data_dir):
+    mid, token = _member(client, owner)
+    original = _event("hello")
+    assert _upload(client, token, transcript=original).json()["stored"] is True
+    replacement = _event("world")
+    assert len(replacement.encode()) == len(original.encode())
+    result = _upload(client, token, transcript=replacement)
+    assert result.json()["stored"] is False
+    stored = (data_dir / "sessions" / mid / "session-one.jsonl").read_text(encoding="utf-8")
+    assert stored == original
+
+
+def test_upload_rejects_oversized_content_length_before_body(client, owner):
+    _, token = _member(client, owner)
+    response = client.post("/api/v1/sessions", headers={
+        **auth(token), "Content-Length": str(20 * 1024 * 1024 + 1)
+    }, content=b"{}")
+    assert response.status_code == 413
+
+
+def test_upload_rejects_oversized_body_without_content_length(client, owner):
+    _, token = _member(client, owner)
+    response = client.post("/api/v1/sessions", headers=auth(token),
+                           content=b"x" * (20 * 1024 * 1024 + 1))
+    assert response.status_code == 413
+
+
 def test_invalid_payloads_rejected(client, owner):
     _, token = _member(client, owner)
     assert _upload(client, token, sid="../escape").status_code == 422
@@ -140,8 +167,13 @@ def test_loopback_behind_a_tunnel_still_requires_a_key(owner):
 def test_owner_key_file_created_and_not_logged(data_dir, caplog):
     from teamsynq.auth import owner_token
     token = owner_token()
-    assert (data_dir / "owner.token").read_text(encoding="utf-8").strip() == token
+    token_path = data_dir / "owner.token"
+    assert token_path.read_text(encoding="utf-8").strip() == token
     assert token not in caplog.text
+    import os
+    if os.name != "nt":
+        assert token_path.stat().st_mode & 0o777 == 0o600
+        assert data_dir.stat().st_mode & 0o777 == 0o700
 
 
 def test_dashboard_one_time_sign_in(owner):
