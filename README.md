@@ -38,3 +38,7 @@ python scripts/teamsynq.py show alex <session-id> [--full]  # summary, files edi
 ```
 
 See [docs/SETUP.md](docs/SETUP.md) for the full guide. TEAMSYNQ grew out of the team-sync work in AIVORA and runs fully independently of it.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

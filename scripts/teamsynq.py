@@ -23,10 +23,14 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 DATA = Path(os.environ.get("TEAMSYNQ_DATA_DIR") or Path.home() / ".teamsynq").expanduser()
-HOST = os.environ.get("TEAMSYNQ_HOST", "127.0.0.1")
-PORT = os.environ.get("TEAMSYNQ_PORT", "8710")
-# The CLI always talks to the server on this machine.
-URL = f"http://127.0.0.1:{PORT}"
+try:  # same order as the server: environment, then <data dir>/server.json, then defaults
+    _FILE = json.loads((DATA / "server.json").read_text(encoding="utf-8"))
+except (OSError, ValueError):
+    _FILE = {}
+HOST = os.environ.get("TEAMSYNQ_HOST") or _FILE.get("host") or "127.0.0.1"
+PORT = str(os.environ.get("TEAMSYNQ_PORT") or _FILE.get("port") or 8710)
+# The CLI runs on the server's machine: it uses the bound address (loopback when bound to all addresses).
+URL = f"http://{'127.0.0.1' if HOST in ('0.0.0.0', '::') else HOST}:{PORT}"
 CLIENT = Path(__file__).with_name("teamsynq_sync.py")
 
 KIT_README = """# TEAMSYNQ sync kit

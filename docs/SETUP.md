@@ -15,7 +15,7 @@ Claude Code session ends/starts
 
 1. **Install:** run `pip install -r requirements.txt`. This needs Python 3.10 or later.
 2. **Start:** run `python scripts/teamsynq.py up`. The data goes to `~/.teamsynq` (owner key, SQLite database, transcripts, kits).
-   Settings are environment variables:
+   Settings come from environment variables, or from `~/.teamsynq/server.json` (for example `{"host": "100.x.y.z", "port": 8710}`), which is easiest for an always-on server. Environment variables win:
 
    | Variable | Default | Meaning |
    |---|---|---|
