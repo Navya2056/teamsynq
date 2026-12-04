@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>TEAMSYNQ</title>
+  <link rel="stylesheet" href="/dashboard/app.css">
+  <script src="/dashboard/app.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div class="brand">TEAMSYNQ</div>
+    <nav id="tabs" hidden>
+      <button data-view="activity" class="on">Activity</button>
+      <button data-view="members">Teammates</button>
+      <button data-view="projects">Projects</button>
+    </nav>
+    <div class="right">
+      <span id="updated" class="muted"></span>
+      <button id="refresh" class="ghost" hidden>Refresh</button>
+      <button id="signout" class="ghost" hidden>Sign out</button>
+    </div>
+  </header>
+
+  <main>
+    <section id="signin" class="card narrow" hidden>
+      <h1>Sign in</h1>
+      <p id="signin-msg">Open the dashboard from the owner's PC with:</p>
+      <pre>python scripts/teamsynq.py dashboard</pre>
+      <p class="muted">It signs you in with a one-time link, so your owner key never appears in the browser.</p>
+    </section>
+
+    <section id="view-activity" hidden>
+      <div class="tiles">
+        <div class="tile"><div class="num" id="t-sessions">0</div><div class="lbl">Sessions</div></div>
+        <div class="tile"><div class="num" id="t-week">0</div><div class="lbl">In the last 7 days</div></div>
+        <div class="tile"><div class="num" id="t-members">0</div><div class="lbl">Active teammates</div></div>
+        <div class="tile"><div class="num" id="t-last">–</div><div class="lbl">Latest work</div></div>
+      </div>
+      <div class="filters">
+        <label>Teammate <select id="f-member"><option value="">Everyone</option></select></label>
+        <label>Project <select id="f-project"><option value="">All projects</option></select></label>
+        <label>Since <input type="date" id="f-since"></label>
+        <label class="grow">Search <input type="search" id="f-text" placeholder="Title or file"></label>
+      </div>
+      <div class="split">
+        <div class="card list">
+          <table>
+            <thead><tr><th>When</th><th>Teammate</th><th>Project</th><th>What they worked on</th><th class="n">Requests</th><th class="n">Files</th></tr></thead>
+            <tbody id="rows"></tbody>
+          </table>
+          <p id="empty" class="empty" hidden>No sessions yet. They appear here once teammates' Claude Code sessions upload.</p>
+        </div>
+        <aside id="detail" class="card detail" hidden></aside>
+      </div>
+    </section>
+
+    <section id="view-members" hidden>
+      <div class="card">
+        <table>
+          <thead><tr><th>Teammate</th><th>ID</th><th>Status</th><th>Last upload</th><th class="n">Sessions</th></tr></thead>
+          <tbody id="member-rows"></tbody>
+        </table>
+        <p id="members-empty" class="empty" hidden>No teammates yet. Add one with <code>teamsynq.py member kit</code>.</p>
+      </div>
+    </section>
+
+    <section id="view-projects" hidden>
+      <div class="card">
+        <table>
+          <thead><tr><th>Project</th><th>ID</th><th>Folder name</th><th>Git link</th><th class="n">Sessions</th></tr></thead>
+          <tbody id="project-rows"></tbody>
+        </table>
+        <p id="projects-empty" class="empty" hidden>No projects yet. Sessions are filed under <b>inbox</b> until you add one with <code>teamsynq.py project add</code>.</p>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

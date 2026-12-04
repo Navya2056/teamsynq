@@ -5,11 +5,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from sqlalchemy import func
 
 from . import config
-from .auth import current_member, member_for_token, new_token, owner_token, require_owner, token_hash
+from .auth import (_bearer, current_member, end_dashboard_token, is_owner, member_for_token, new_login_code, new_token,
+                   owner_token, redeem_login_code, require_owner, token_hash)
 from .db import Base, SessionLocal, engine
 from .models import Member, Project, TeamSession
 from .projects import match_project
@@ -20,6 +21,18 @@ Base.metadata.create_all(engine)
 MAX_UPLOAD = 20 * 1024 * 1024
 ID_RE = re.compile(r"[A-Za-z0-9._-]{1,120}")
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+STATIC = Path(__file__).with_name("static")
+# Reachable without a key: they hold no team data. The dashboard page signs in with a one-time code.
+OPEN_PATHS = {"/health", "/", "/dashboard", "/dashboard/app.js", "/dashboard/app.css", "/api/v1/dashboard/login"}
+PAGE_HEADERS = {"Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+                "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store"}
+
+
+def _utc_iso(value):
+    """SQLite drops the time zone; stored times are UTC, so say so explicitly for browsers and other clients."""
+    if not value:
+        return None
+    return (value if value.tzinfo else value.replace(tzinfo=timezone.utc)).isoformat()
 
 
 def create_app(host: str = None, require_keys: bool = None) -> FastAPI:
@@ -32,16 +45,48 @@ def create_app(host: str = None, require_keys: bool = None) -> FastAPI:
         # Reachable from the network (directly or through a tunnel): every request except /health needs the owner's or a member's key.
         @app.middleware("http")
         async def network_guard(request: Request, call_next):
-            if request.url.path != "/health":
-                auth = request.headers.get("authorization", "")
-                token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
-                if not token or (token != owner_token() and not member_for_token(token)):
+            if request.url.path not in OPEN_PATHS:
+                token = _bearer(request.headers.get("authorization", ""))
+                if not token or (not is_owner(token) and not member_for_token(token)):
                     return JSONResponse({"detail": "Authentication required"}, status_code=401)
             return await call_next(request)
 
     @app.get("/health")
     def health():
         return {"status": "ok", "service": "teamsynq"}
+
+    # ------------------------------------------------------------ dashboard
+    @app.get("/")
+    def root():
+        return RedirectResponse("/dashboard")
+
+    @app.get("/dashboard")
+    def dashboard_page():
+        return FileResponse(STATIC / "dashboard.html", media_type="text/html", headers=PAGE_HEADERS)
+
+    @app.get("/dashboard/app.js")
+    def dashboard_js():
+        return FileResponse(STATIC / "app.js", media_type="text/javascript", headers=PAGE_HEADERS)
+
+    @app.get("/dashboard/app.css")
+    def dashboard_css():
+        return FileResponse(STATIC / "app.css", media_type="text/css", headers=PAGE_HEADERS)
+
+    @app.post("/api/v1/dashboard/code")
+    def dashboard_code(_=Depends(require_owner)):
+        return {"code": new_login_code()}
+
+    @app.post("/api/v1/dashboard/login")
+    def dashboard_login(body: dict):
+        token = redeem_login_code(str((body or {}).get("code", "")))
+        if not token:
+            raise HTTPException(401, "This sign-in link has expired or was already used. Run `teamsynq.py dashboard` again.")
+        return {"token": token}
+
+    @app.post("/api/v1/dashboard/logout")
+    def dashboard_logout(request: Request, _=Depends(require_owner)):
+        end_dashboard_token(_bearer(request.headers.get("authorization", "")))
+        return {"signed_out": True}
 
     # ------------------------------------------------------------ members
     @app.post("/api/v1/members")
@@ -65,7 +110,7 @@ def create_app(host: str = None, require_keys: bool = None) -> FastAPI:
         db = SessionLocal()
         try:
             return [{"id": m.id, "display_name": m.display_name, "revoked": bool(m.revoked),
-                     "last_seen_at": m.last_seen_at.isoformat() if m.last_seen_at else None}
+                     "last_seen_at": _utc_iso(m.last_seen_at)}
                     for m in db.query(Member).order_by(Member.id)]
         finally:
             db.close()

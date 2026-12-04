@@ -43,6 +43,11 @@ Claude Code session ends/starts
      `member rules <id> --folder <same folders>` and send the teammate the new `TEAM_RULES.md`.
    - `member revoke <id>` blocks a member immediately. A revoked member needs `member kit ... --reactivate` to get access back.
 5. **Review:**
+   - `dashboard` opens the browser dashboard: activity with filters, each session's conversation and files edited,
+     teammates and projects. It is read-only. The command asks the server for a one-time sign-in code (valid 2 minutes,
+     usable once) and opens `/dashboard#code=...`; the page swaps it for a browser sign-in that lasts 12 hours, ends
+     when TEAMSYNQ restarts, and can be ended with **Sign out**. The owner key never reaches the browser.
+     Use `dashboard --print` to get the link instead of opening a browser.
    - `status` shows the counts of members, projects and sessions.
    - `activity [--member] [--project] [--since]` lists sessions, newest first.
    - `show <member> <session-id> [--full]` shows one session.
@@ -82,7 +87,6 @@ To stop sharing, remove the hooks and delete `~/.teamsynq-sync`. The owner can a
 
 ## Next steps
 
-- a dashboard in the browser
 - a reviewer agent that writes daily or weekly audits of team activity
 - optionally forwarding session summaries into AIVORA's shared memory
 - PostgreSQL support for larger teams

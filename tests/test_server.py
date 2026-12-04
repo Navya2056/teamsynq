@@ -142,3 +142,44 @@ def test_owner_key_file_created_and_not_logged(data_dir, caplog):
     token = owner_token()
     assert (data_dir / "owner.token").read_text(encoding="utf-8").strip() == token
     assert token not in caplog.text
+
+
+def test_dashboard_one_time_sign_in(owner):
+    from teamsynq.server import create_app
+    c = TestClient(create_app(host="192.0.2.10"))
+    # The page and its files hold no data and load without a key; the data API does not.
+    for path in ("/dashboard", "/dashboard/app.js", "/dashboard/app.css"):
+        r = c.get(path)
+        assert r.status_code == 200 and "frame-ancestors 'none'" in r.headers["content-security-policy"]
+    assert c.get("/api/v1/activity").status_code == 401
+    assert c.post("/api/v1/dashboard/code").status_code == 401
+    code = c.post("/api/v1/dashboard/code", headers=owner).json()["code"]
+    token = c.post("/api/v1/dashboard/login", json={"code": code}).json()["token"]
+    assert c.get("/api/v1/activity", headers=auth(token)).status_code == 200
+    # Codes work once; wrong codes never.
+    assert c.post("/api/v1/dashboard/login", json={"code": code}).status_code == 401
+    assert c.post("/api/v1/dashboard/login", json={"code": "guess"}).status_code == 401
+    # Signing out ends the dashboard token, not the owner key.
+    assert c.post("/api/v1/dashboard/logout", headers=auth(token)).status_code == 200
+    assert c.get("/api/v1/activity", headers=auth(token)).status_code == 401
+    assert c.get("/api/v1/activity", headers=owner).status_code == 200
+
+
+def test_dashboard_code_expires(owner, monkeypatch):
+    import teamsynq.auth as a
+    code = a.new_login_code()
+    monkeypatch.setattr(a.time, "time", lambda: 10**12)
+    assert a.redeem_login_code(code) is None
+
+
+def test_dashboard_token_cannot_upload_as_member(client, owner):
+    code = client.post("/api/v1/dashboard/code", headers=owner).json()["code"]
+    token = client.post("/api/v1/dashboard/login", json={"code": code}).json()["token"]
+    assert _upload(client, token).status_code == 401
+
+
+def test_member_last_seen_is_marked_utc(client, owner):
+    mid, token = _member(client, owner)
+    _upload(client, token)
+    seen = next(m for m in client.get("/api/v1/members", headers=owner).json() if m["id"] == mid)["last_seen_at"]
+    assert seen.endswith("+00:00")

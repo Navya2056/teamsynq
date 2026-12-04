@@ -34,6 +34,7 @@ To let teammates reach you, set `host` in `~/.teamsynq/server.json` (or `TEAMSYN
 ## Reviewing work (owner)
 
 ```bash
+python scripts/teamsynq.py dashboard                        # opens the browser dashboard, signed in with a one-time link
 python scripts/teamsynq.py activity --since 2026-01-01      # who did what, newest first
 python scripts/teamsynq.py show alex <session-id> [--full]  # summary, files edited, full redacted transcript
 ```

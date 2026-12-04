@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """TEAMSYNQ owner CLI (standard library only).
 
-  teamsynq.py serve | up | status
+  teamsynq.py serve | up | status | dashboard [--print]
   teamsynq.py project add <id> --name N [--remote URL] [--folder NAME] | project list | project remove <id>
   teamsynq.py member add <id> --name N | member list | member revoke <id>
   teamsynq.py member kit <id> --name N --server URL --home H --folder ABS [--folder ...] [--reactivate]
@@ -20,6 +20,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import webbrowser
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -131,6 +132,17 @@ def cmd_status(_):
     projects = api("GET", "/api/v1/projects")
     sessions = api("GET", "/api/v1/activity")
     print(f"TEAMSYNQ running at {URL}: {len(members)} members, {len(projects)} projects, {len(sessions)} sessions")
+
+
+def cmd_dashboard(a):
+    """Open the browser dashboard, signed in with a one-time code (valid 2 minutes, usable once)."""
+    if not server_up():
+        raise SystemExit(f"TEAMSYNQ is not running at {URL}. Start it with `teamsynq.py up`.")
+    link = f"{URL}/dashboard#code={api('POST', '/api/v1/dashboard/code', {})['code']}"
+    if a.print or not webbrowser.open(link):
+        print("Open this link within 2 minutes (it works once):", link)
+    else:
+        print("Opened the TEAMSYNQ dashboard in your browser.")
 
 
 def cmd_project(a):
@@ -265,6 +277,9 @@ def main(argv=None):
     sub.add_parser("serve").set_defaults(fn=cmd_serve)
     sub.add_parser("up").set_defaults(fn=cmd_up)
     sub.add_parser("status").set_defaults(fn=cmd_status)
+    d = sub.add_parser("dashboard", help="open the browser dashboard")
+    d.add_argument("--print", action="store_true", help="print the one-time link instead of opening a browser")
+    d.set_defaults(fn=cmd_dashboard)
 
     proj = sub.add_parser("project").add_subparsers(dest="action", required=True)
     p = proj.add_parser("add"); p.add_argument("id"); p.add_argument("--name", required=True)
