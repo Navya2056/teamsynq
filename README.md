@@ -47,7 +47,7 @@ python scripts/teamsynq.py activity --since 2026-01-01      # who did what, newe
 python scripts/teamsynq.py show alex <session-id> [--full]  # summary, files edited, full redacted transcript
 ```
 
-See [docs/SETUP.md](docs/SETUP.md) for the full guide. TEAMSYNQ grew out of the team-sync work in AIVORA and runs fully independently of it.
+See [docs/SETUP.md](docs/SETUP.md) for the full guide and [docs/SECURITY.md](docs/SECURITY.md) for the security review. TEAMSYNQ grew out of the team-sync work in AIVORA and runs fully independently of it.
 
 ## License
 
