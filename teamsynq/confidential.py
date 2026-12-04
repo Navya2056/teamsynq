@@ -22,6 +22,9 @@ _CHECKS = [
         r"eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|"
         r"hundred|thousand|million|billion))*\s+(?:lakh|lakhs|crore|crores|thousand|rupees)\b")),
     ("an email address", re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")),
+    ("an obfuscated email address", re.compile(
+        r"(?i)\b[\w.+-]+\s*(?:@|\[at\]|\(at\)|\bat\b)\s*[\w-]+"
+        r"(?:\.(?=[a-z])|\s*(?:\[dot\]|\(dot\)|\bdot\b)\s*)[a-z]{2,}\b")),
     ("a link", re.compile(r"(?i)\b(?:https?://|www\.)\S+")),
     ("a phone number", re.compile(r"(?<![\w.])\+?\d(?:[\s-]?\d){9,13}(?![\w.])")),
     ("an amount of money", re.compile(r"(?i)(?:₹|\brs\.?\s?|\binr\s?|\$|€|£)\s?\d|\b\d[\d,.]*\s?(?:lakh|lakhs|crore|crores|/-)")),

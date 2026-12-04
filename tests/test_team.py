@@ -69,6 +69,19 @@ def test_confidential_guard_pan_amount_words_and_obfuscated_email(client, team):
         assert problems(text) == [], text
 
 
+def test_obfuscated_email_separator_spacing():
+    from teamsynq.confidential import problems
+
+    allowed = ("Tested at home. Then sent the plan", "Met at site. Next step is wiring",
+               "Checked at Villa. Done", "Looked at it. OK")
+    refused = ("name at example dot com", "name (at) example (dot) com",
+               "name [at] example [dot] in", "name at example.com", "name AT example DOT co")
+    for text in allowed:
+        assert "an obfuscated email address" not in problems(text), text
+    for text in refused:
+        assert "an obfuscated email address" in problems(text), text
+
+
 def test_messages_are_private_to_sender_and_recipient(client, owner, team):
     (a, ah), (b, bh), (c, ch) = team
     client.post("/api/v1/team/messages", headers=ah, json={"to": b, "body": "Can you review the plan?"})
