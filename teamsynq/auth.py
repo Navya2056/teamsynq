@@ -92,6 +92,11 @@ def require_owner(authorization: str = Header(default="")):
         raise HTTPException(401, "Owner authentication required")
 
 
+def require_owner_key(authorization: str = Header(default="")):
+    if not secrets.compare_digest(_bearer(authorization), owner_token()):
+        raise HTTPException(403, "Owner key required")
+
+
 def member_for_token(token: str):
     """Active member for a key, or None. Revoked members never match."""
     if not token:

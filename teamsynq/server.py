@@ -2,6 +2,7 @@
 import json
 import re
 from datetime import datetime, timezone
+import fnmatch
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -10,7 +11,7 @@ from sqlalchemy import func
 
 from . import config
 from .auth import (_bearer, current_member, end_dashboard_token, is_owner, member_for_token, new_login_code, new_token,
-                   owner_token, redeem_login_code, require_owner, token_hash)
+                   owner_token, redeem_login_code, require_owner, require_owner_key, token_hash)
 from .db import Base, SessionLocal, engine, migrate
 from .models import Member, Project, TeamSession
 from .projects import match_project
@@ -21,7 +22,7 @@ from .team import router as team_router
 Base.metadata.create_all(engine)
 migrate()
 MAX_UPLOAD = 20 * 1024 * 1024
-ID_RE = re.compile(r"[A-Za-z0-9._-]{1,120}")
+ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,119}")
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 STATIC = Path(__file__).with_name("static")
 # Reachable without a key: they hold no team data. The dashboard page signs in with a one-time code.
@@ -75,7 +76,7 @@ def create_app(host: str = None, require_keys: bool = None) -> FastAPI:
         return FileResponse(STATIC / "app.css", media_type="text/css", headers=PAGE_HEADERS)
 
     @app.post("/api/v1/dashboard/code")
-    def dashboard_code(_=Depends(require_owner)):
+    def dashboard_code(_=Depends(require_owner_key)):
         return {"code": new_login_code()}
 
     @app.post("/api/v1/dashboard/login")
@@ -92,7 +93,7 @@ def create_app(host: str = None, require_keys: bool = None) -> FastAPI:
 
     # ------------------------------------------------------------ members
     @app.post("/api/v1/members")
-    def add_member(body: dict, _=Depends(require_owner)):
+    def add_member(body: dict, _=Depends(require_owner_key)):
         mid, name = str(body.get("id", "")), str(body.get("name", ""))
         if not ID_RE.fullmatch(mid) or not name.strip():
             raise HTTPException(422, "Valid member id and display name required")
@@ -118,7 +119,7 @@ def create_app(host: str = None, require_keys: bool = None) -> FastAPI:
             db.close()
 
     @app.post("/api/v1/members/{mid}/revoke")
-    def revoke_member(mid: str, _=Depends(require_owner)):
+    def revoke_member(mid: str, _=Depends(require_owner_key)):
         db = SessionLocal()
         try:
             m = db.get(Member, mid)
@@ -131,7 +132,7 @@ def create_app(host: str = None, require_keys: bool = None) -> FastAPI:
             db.close()
 
     @app.post("/api/v1/members/{mid}/rotate")
-    def rotate_member(mid: str, body: dict = None, _=Depends(require_owner)):
+    def rotate_member(mid: str, body: dict = None, _=Depends(require_owner_key)):
         db = SessionLocal()
         try:
             m = db.get(Member, mid)
@@ -148,7 +149,7 @@ def create_app(host: str = None, require_keys: bool = None) -> FastAPI:
 
     # ------------------------------------------------------------ projects
     @app.post("/api/v1/projects")
-    def add_project(body: dict, _=Depends(require_owner)):
+    def add_project(body: dict, _=Depends(require_owner_key)):
         pid, name = str(body.get("id", "")), str(body.get("name", "")).strip()
         if not ID_RE.fullmatch(pid) or not name:
             raise HTTPException(422, "Valid project id and name required")
@@ -173,7 +174,7 @@ def create_app(host: str = None, require_keys: bool = None) -> FastAPI:
             db.close()
 
     @app.delete("/api/v1/projects/{pid}")
-    def remove_project(pid: str, _=Depends(require_owner)):
+    def remove_project(pid: str, _=Depends(require_owner_key)):
         db = SessionLocal()
         try:
             p = db.get(Project, pid)
@@ -216,6 +217,23 @@ def create_app(host: str = None, require_keys: bool = None) -> FastAPI:
         safe = redact(transcript)
         if not safe.strip():
             raise HTTPException(422, "Transcript is empty")
+        for line in safe.splitlines():
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(event, dict):
+                continue
+            content = (event.get("message") or {}).get("content", [])
+            if isinstance(content, list):
+                for block in content:
+                    if (isinstance(block, dict) and block.get("type") == "tool_use"
+                            and any(fnmatch.fnmatchcase(str(block.get("name", "")).casefold(), str(p).casefold())
+                                    for p in config.WITHHOLD_TOOLS)
+                            and block.get("input")):
+                        raise HTTPException(422, f"Session {sid} contains withheld tool input")
+        if any(str(term).casefold() in safe.casefold() for term in config.CONFIDENTIAL_TERMS if str(term)):
+            raise HTTPException(422, f"Session {sid} contains a listed confidential term")
         summary = summarize(safe)
         hint = body.get("project") or {}
         size = len(safe.encode())
@@ -238,8 +256,15 @@ def create_app(host: str = None, require_keys: bool = None) -> FastAPI:
             row.files = json.dumps(summary["files"])
             row.request_count = summary["request_count"]
             row.transcript_size = size
-            row.started_at = body.get("started_at") or summary["first_timestamp"]
-            row.ended_at = body.get("ended_at") or summary["last_timestamp"]
+            def normalized(value):
+                if not value:
+                    return None
+                parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+                if parsed.tzinfo is None:
+                    parsed = parsed.replace(tzinfo=timezone.utc)
+                return parsed.astimezone(timezone.utc).isoformat(timespec="seconds")
+            row.started_at = normalized(body.get("started_at") or summary["first_timestamp"])
+            row.ended_at = normalized(body.get("ended_at") or summary["last_timestamp"])
             row.updated_at = datetime.now(timezone.utc)
             db.commit()
             return {"stored": True, "session_id": sid, "project_id": row.project_id}
