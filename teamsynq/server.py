@@ -232,8 +232,6 @@ def create_app(host: str = None, require_keys: bool = None) -> FastAPI:
                                     for p in config.WITHHOLD_TOOLS)
                             and block.get("input")):
                         raise HTTPException(422, f"Session {sid} contains withheld tool input")
-        if any(str(term).casefold() in safe.casefold() for term in config.CONFIDENTIAL_TERMS if str(term)):
-            raise HTTPException(422, f"Session {sid} contains a listed confidential term")
         summary = summarize(safe)
         hint = body.get("project") or {}
         size = len(safe.encode())

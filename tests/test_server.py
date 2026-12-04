@@ -53,7 +53,7 @@ def test_upload_redacts_and_records_summary(client, owner, data_dir):
     rows = client.get(f"/api/v1/activity?member={mid}", headers=owner).json()
     assert len(rows) == 1
     row = rows[0]
-    assert row["files_edited"] == ["/work/example-repo/app.py"] and row["request_count"] == 1
+    assert row["files_edited"] == ["app.py"] and row["request_count"] == 1
     assert row["started_at"] == "2026-01-02T00:00:00+00:00" and row["ended_at"] == "2026-01-02T00:05:00+00:00"
     detail = client.get(f"/api/v1/sessions/{mid}/session-one", headers=owner).json()
     assert detail["summary"]["last_message"] == "Done." and "[REDACTED]" in detail["transcript"]
@@ -196,12 +196,40 @@ def test_upload_rejects_withheld_tool_input(client, owner, monkeypatch):
     assert _upload(client, token, sid="empty-input-session", transcript=json.dumps(event)).status_code == 200
 
 
-def test_upload_rejects_confidential_terms(client, owner, monkeypatch):
+def test_upload_withholds_confidential_summary_fields(client, owner, monkeypatch):
     from teamsynq import config
-    monkeypatch.setattr(config, "CONFIDENTIAL_TERMS", ["Acme Villa"])
-    _, token = _member(client, owner)
-    response = _upload(client, token, sid="confidential-session", transcript=_event("Visited Acme Villa"))
-    assert response.status_code == 422 and "confidential-session" in response.text
+    monkeypatch.setattr(config, "CONFIDENTIAL_TERMS", ["Acme"])
+    mid, token = _member(client, owner)
+    response = _upload(client, token, sid="confidential-session",
+                       transcript=_event("Please review Acme quote"))
+    assert response.status_code == 200
+    row = client.get(f"/api/v1/activity?member={mid}", headers=owner).json()[0]
+    assert row["title"] == "[withheld: looked confidential]"
+    detail = client.get(f"/api/v1/sessions/{mid}/confidential-session", headers=owner).json()
+    assert detail["summary"]["first_request"] == "[withheld: looked confidential]"
+
+
+def test_summary_withholds_confidential_metadata_and_paths(client, owner, monkeypatch):
+    from teamsynq import config
+    monkeypatch.setattr(config, "CONFIDENTIAL_TERMS", ["Acme"])
+    mid, token = _member(client, owner)
+    transcript = "\n".join([
+        json.dumps({"type": "user", "message": {"content": [
+            {"type": "text", "text": "Please review Acme"}]}}),
+        json.dumps({"type": "assistant", "type2": "unused", "message": {"content": [
+            {"type": "tool_use", "name": "Edit", "input": {"file_path": "C:/Users/sam/clients/Acme/quote.xlsx"}},
+            {"type": "tool_use", "name": "Edit", "input": {"file_path": "acme-plan.docx"}}]}}),
+    ])
+    transcript = json.dumps({"type": "user", "message": {"content": [
+        {"type": "text", "text": "Please review Acme"}]}})
+    transcript += "\n" + json.dumps({"type": "assistant", "message": {"content": [
+        {"type": "tool_use", "name": "Edit", "input": {"file_path": "C:/Users/sam/clients/Acme/quote.xlsx"}},
+        {"type": "tool_use", "name": "Edit", "input": {"file_path": "acme-plan.docx"}}]}})
+    assert _upload(client, token, transcript=transcript).status_code == 200
+    rows = client.get(f"/api/v1/activity?member={mid}", headers=owner).json()
+    assert rows[0]["title"] == "[withheld: looked confidential]"
+    assert rows[0]["files_edited"] == ["quote.xlsx", "[withheld file name]"]
+    assert "C:/Users/sam/clients/Acme" not in json.dumps(rows)
 
 
 def test_network_bind_requires_a_key_except_health(owner):

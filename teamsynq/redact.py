@@ -6,7 +6,7 @@ MASK = "[REDACTED]"
 
 _PATTERNS = [
     # PEM private key blocks
-    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", re.S),
+    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----(?:(?:\\n)|.)*?-----END [A-Z ]*PRIVATE KEY-----", re.S),
     # Authorization: Bearer <token>
     re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._~+/=-]{8,}"),
     # AIVORA tokens

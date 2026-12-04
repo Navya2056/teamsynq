@@ -66,6 +66,35 @@ def test_server_off_records_attempt_without_success(tmp_path, monkeypatch):
     assert "server unreachable" in m.LOG.read_text(encoding="utf-8")
 
 
+def test_withhold_removes_thinking_only_when_patterns_configured():
+    m = _client()
+    text = json.dumps({"type": "assistant", "message": {"content": [
+        {"type": "thinking", "thinking": "Acme secret"},
+        {"type": "redacted_thinking", "data": "private"},
+        {"type": "text", "text": "Visible reply"}]}})
+    stripped = json.loads(m.withhold(text, ["mcp__*crm*"]))
+    assert [b["type"] for b in stripped["message"]["content"]] == ["text"]
+    retained = json.loads(m.withhold(text, []))
+    assert [b["type"] for b in retained["message"]["content"]] == ["thinking", "redacted_thinking", "text"]
+
+
+def test_withhold_blanks_tool_use_result_for_matched_result():
+    m = _client()
+    text = json.dumps({"type": "assistant", "toolUseResult": "private output", "message": {"content": [
+        {"type": "tool_use", "id": "call-1", "name": "mcp__crm__get", "input": {"x": "private"}},
+        {"type": "tool_result", "tool_use_id": "call-1", "content": "private"}]}})
+    event = json.loads(m.withhold(text, ["mcp__*crm*"]))
+    assert event["toolUseResult"] == "[private tool data withheld]"
+    assert event["message"]["content"][1]["content"] == "[private tool data withheld: it stays on this PC]"
+
+
+def test_json_escaped_private_key_redacted():
+    from teamsynq.redact import redact
+    transcript_line = json.dumps({"text": "-----BEGIN PRIVATE KEY-----\nFAKEKEY\n-----END PRIVATE KEY-----"})
+    assert "[REDACTED]" in redact(transcript_line)
+    assert "FAKEKEY" not in redact(transcript_line)
+
+
 @pytest.mark.parametrize("code", [413, 422])
 def test_rejected_upload_is_skipped_and_next_file_uploads(tmp_path, monkeypatch, code):
     m = _client()

@@ -63,8 +63,6 @@ def withhold(text, patterns, label="private tool"):
     Each matching tool call keeps only a neutral name ("Used <label>") and loses its inputs; its result is replaced
     with a short note. Patterns are matched against tool names, ignoring case, e.g. "mcp__*crm*".
     """
-    if not patterns:
-        return text
     pats = [p.lower() for p in patterns]
     hits = set()
     events = []
@@ -81,17 +79,22 @@ def withhold(text, patterns, label="private tool"):
                         any(fnmatch.fnmatchcase(str(c.get("name", "")).lower(), p) for p in pats):
                     hits.add(c.get("id"))
                     c["name"], c["input"] = "Used " + label, {}
-    if not hits:
-        return text
     for ev in events:
         content = isinstance(ev, dict) and isinstance(ev.get("message"), dict) and ev["message"].get("content")
         if isinstance(content, list):
+            if pats and isinstance(ev, dict) and ev.get("type") == "assistant":
+                ev["message"]["content"] = [c for c in content if not (
+                    isinstance(c, dict) and c.get("type") in ("thinking", "redacted_thinking"))]
+            content = ev["message"]["content"]
             for c in content:
                 if isinstance(c, dict) and c.get("type") == "tool_result" and c.get("tool_use_id") in hits:
                     c["content"] = f"[{label} data withheld: it stays on this PC]"
             if isinstance(ev, dict) and ev.get("toolUseResult") is not None and any(
                     isinstance(c, dict) and c.get("tool_use_id") in hits for c in content):
                 ev["toolUseResult"] = f"[{label} data withheld]"
+    if not hits and pats:
+        # No matching tool call, but thinking must still be stripped when withholding is configured.
+        pass
     out = [json.dumps(ev) if ev is not None else line for ev, line in zip(events, text.splitlines())]
     return "\n".join(out) + ("\n" if text.endswith("\n") else "")
 

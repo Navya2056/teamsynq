@@ -1,5 +1,9 @@
 """Short summary of a Claude Code transcript (JSONL text)."""
 import json
+import ntpath
+import posixpath
+
+from . import confidential
 
 EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 
@@ -37,7 +41,20 @@ def summarize(transcript: str) -> dict:
                     path = (b.get("input") or {}).get("file_path")
                     if path and path not in files:
                         files.append(path)
-    return {"title": title or (requests[0][:200] if requests else ""),
-            "first_request": requests[0][:2000] if requests else "",
-            "request_count": len(requests), "files": files, "last_message": final[:2000],
+    title = title or (requests[0][:200] if requests else "")
+    first_request = requests[0][:2000] if requests else ""
+    last_message = final[:2000]
+    title = "[withheld: looked confidential]" if confidential.problems(title) else title
+    first_request = "[withheld: looked confidential]" if confidential.problems(first_request) else first_request
+    last_message = "[withheld: looked confidential]" if confidential.problems(last_message) else last_message
+    safe_files = []
+    for path in files:
+        basename = ntpath.basename(posixpath.basename(path.replace("\\", "/")))
+        if confidential.problems(basename):
+            basename = "[withheld file name]"
+        if basename not in safe_files:
+            safe_files.append(basename)
+    return {"title": title,
+            "first_request": first_request,
+            "request_count": len(requests), "files": safe_files, "last_message": last_message,
             "first_timestamp": first_ts, "last_timestamp": last_ts}

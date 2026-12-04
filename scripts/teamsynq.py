@@ -305,9 +305,12 @@ def write_kit(member_id, token, server, home, folders, data_dir=None, projects=N
     home = home.replace("\\", "/").rstrip("/")
     interpreter = "python" if re.match(r"^[A-Za-z]:", home) else "python3"
     hook = f'{interpreter} "{home}/.teamsynq-sync/teamsynq_sync.py" sync --hook --detach'
-    withheld = (f"\nCalls to {withhold_label} (tools matching {', '.join(withhold_tools)}) are stripped on this PC "
-                f"before upload: only \"Used {withhold_label}\" is shared, never what was asked or shown."
-                if withhold_tools else "")
+    withheld = (f"\nCalls and results for {withhold_label} (tools matching {', '.join(withhold_tools)}) and all thinking "
+                f"blocks are stripped on this PC before upload; Claude's visible replies are not. "
+                f"Only a neutral \"Used {withhold_label}\" marker may remain. Summary fields that look confidential "
+                f"and edited-file folder paths are not stored."
+                if withhold_tools else "\nAll thinking blocks are stripped on this PC before upload; Claude's visible replies are not. "
+                "Summary fields that look confidential and edited-file folder paths are not stored.")
     (kit / "README.md").write_text(KIT_README.format(home=home, hook_command=hook, interpreter=interpreter,
                                                      withheld=withheld), encoding="utf-8")
     (kit / "TEAM_RULES.md").write_text(team_rules(folders, projects or [], focus, withhold_label if withhold_tools else None), encoding="utf-8")

@@ -112,7 +112,7 @@ Each teammate's Claude uses these tools: `team_overview`, `introduce`, `send_mes
 ## What is collected
 
 **Collected:**
-- the session transcript (prompts, replies, tool calls and their results)
+- the session transcript (prompts, visible Claude replies, and non-withheld tool calls and results)
 - start and end times
 - the files edited
 - the project's git remote and folder name
@@ -123,6 +123,7 @@ Each teammate's Claude uses these tools: `team_overview`, `introduce`, `send_mes
 - subagent files
 
 Secrets are redacted on the server before storage. The redaction is pattern-based, so treat it as a safety net: don't paste secrets into chats.
+On the teammate's PC, tool calls and results for configured withheld tools and all thinking blocks are stripped before upload; Claude's visible replies are not. Summary fields that look confidential are withheld, and edited-file folder paths are not stored.
 
 **What gets skipped:**
 - A session the server rejects (for example one over 20 MB) is marked skipped. It's tried again only if the file changes.
