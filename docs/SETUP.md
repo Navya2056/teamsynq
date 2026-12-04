@@ -86,14 +86,21 @@ Claude Code session ends/starts
 ## Team workspace
 
 Each teammate's Claude uses these tools: `team_overview`, `introduce`, `send_message`, `read_messages`, `create_task`,
-`list_tasks`, `update_task`, `request_approval`, `list_requests`, `approve_request`, `deny_request`, `team_report`.
+`list_tasks`, `update_task`, `request_approval`, `list_requests`, `approve_request`, `deny_request`,
+`request_changes`, `revise_request`, `team_report`.
 
 - **Tasks:** anyone can create one; only the assignee changes its status or report; a task can't be marked done
   without a report; anyone can take an unassigned task; only its creator reassigns or edits it.
 - **Messages:** to one teammate or to everyone. A teammate sees only messages to them, to everyone, or from them.
 - **Approvals:** `request_approval` asks one teammate for consent to use their data (`data`) or act for them
-  (`permission`). Only that teammate can decide, once. `approve_request` and `deny_request` are in the `ask` list of
-  the printed settings, so Claude Code asks the person to confirm each decision.
+  (`permission`). Only that teammate decides: approve, deny, or **ask for changes**. `approve_request`,
+  `deny_request` and `request_changes` are in the `ask` list of the printed settings, so Claude Code asks the person
+  to confirm each decision.
+- **Changes:** with `request_changes` the teammate writes what to change (required), and can also put it on the
+  board as a task for the requester. The requester's Claude sees it in `team_overview`, helps its person make the
+  changes, then calls `revise_request` with a short "what changed". The request goes back to the same teammate as the
+  next version, and this can repeat until it is approved or denied. Every step is kept in the request's history,
+  shown on the dashboard's Approvals tab; reports list requests that are waiting on changes.
 - **Confidential guard:** see step 6 of the owner guide.
 
 ## What is collected

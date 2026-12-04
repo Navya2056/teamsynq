@@ -4,7 +4,7 @@ Self-hosted, opt-in sharing of Claude Code sessions across a small team.
 
 Each consenting teammate runs a small sync script. It uploads their Claude Code sessions, from agreed project folders only, to the team owner's TEAMSYNQ server. If the owner's machine is off, sessions wait on the teammate's machine and upload once it is back (store-and-forward). The owner can then see who worked on what and when, and read any session in full.
 
-The teammates' Claudes also share a **team workspace**: they introduce their person (role, how they can help, what access they have), split the one team project into tasks, message each other, ask a teammate for approval before using their data or acting for them, and report what they finished. The owner sees it all in day and week reports.
+The teammates' Claudes also share a **team workspace**: they introduce their person (role, how they can help, what access they have), split the one team project into tasks, message each other, ask a teammate for approval before using their data or acting for them (the teammate can approve, deny, or ask for changes, which the requester's Claude helps make and sends back as a new version), and report what they finished. The owner sees it all in day and week reports.
 
 ## Principles
 

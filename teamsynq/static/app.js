@@ -167,7 +167,10 @@ function renderProjects() {
 
 // ------------------------------------------------------------------ reports, board, messages, approvals
 const STATUS = { open: "To do", in_progress: "In progress", blocked: "Blocked", done: "Done" };
-const REQ = { pending: "wait", approved: "ok", denied: "bad" };
+const REQ = { pending: "wait", changes_requested: "change", approved: "ok", denied: "bad" };
+const REQ_LABEL = { pending: "Waiting", changes_requested: "Changes requested", approved: "Approved", denied: "Denied" };
+const STEP = { asked: "asked", changes_requested: "asked for changes", revised: "sent a revised version",
+               approved: "approved", denied: "denied" };
 
 async function loadReport() {
   const q = new URLSearchParams({ period: $("r-period").value });
@@ -205,6 +208,9 @@ function renderReport() {
   if (r.blocked.length) att.push(el("div", { class: "card person" }, el("h3", {}, "Blocked"),
     el("ul", {}, r.blocked.map((x) => el("li", {}, el("b", {}, x.title), ` — ${memberName(x.assignee || "")}`,
       x.report ? ": " + x.report : "")))));
+  if ((r.waiting_on_changes || []).length) att.push(el("div", { class: "card person" }, el("h3", {}, "Waiting on changes"),
+    el("ul", {}, r.waiting_on_changes.map((x) => el("li", {},
+      `${memberName(x.to)} asked ${memberName(x.from)} to change: ${x.what}`, x.note ? ` — "${x.note}"` : "")))));
   if (r.pending_approvals.length) att.push(el("div", { class: "card person" }, el("h3", {}, "Waiting for approval"),
     el("ul", {}, r.pending_approvals.map((x) => el("li", {},
       `${memberName(x.from)} asks ${memberName(x.to)}: ${x.what}`)))));
@@ -246,8 +252,14 @@ function renderRequests() {
     el("td", {}, fmt(r.created_at)), el("td", {}, memberName(r.from)), el("td", {}, memberName(r.to)),
     el("td", {}, r.kind === "data" ? "Use their data" : "Act for them"),
     el("td", {}, el("div", {}, r.what), r.why ? el("div", { class: "muted small" }, "Why: " + r.why) : null,
-      r.note ? el("div", { class: "muted small" }, "Note: " + r.note) : null),
-    el("td", {}, el("span", { class: "pill " + REQ[r.status] }, r.status[0].toUpperCase() + r.status.slice(1)),
+      r.note ? el("div", { class: "muted small" }, (r.status === "changes_requested" ? "Changes asked: " : "Note: ") + r.note) : null,
+      (r.history || []).length > 1 ? el("details", { class: "thread" },
+        el("summary", {}, `History (${r.history.length} steps${r.round > 1 ? ", version " + r.round : ""})`),
+        el("ol", {}, r.history.map((h) => el("li", {},
+          el("span", { class: "muted small" }, fmt(h.at) + " · "), el("b", {}, memberName(h.by)), ` ${STEP[h.action] || h.action}`,
+          h.text ? ": " + h.text : "", h.task_id ? ` (task #${h.task_id})` : "")))) : null),
+    el("td", {}, el("span", { class: "pill " + REQ[r.status] }, REQ_LABEL[r.status] || r.status),
+      r.round > 1 ? el("div", { class: "muted small" }, "Version " + r.round) : null,
       r.decided_at ? el("div", { class: "muted small" }, fmt(r.decided_at)) : null))));
   $("req-empty").hidden = state.requests.length > 0;
 }

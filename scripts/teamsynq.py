@@ -53,7 +53,7 @@ Only sessions inside the folders listed in `config.json`, started after its `sin
    (keep anything already there). It adds:
    - the sync hooks, which run in the background and never slow Claude Code down
      (this kit was made for `{home}`; its hook command is `{hook_command}`);
-   - an "ask" rule for approve_request and deny_request, so approving or refusing a teammate's request is always
+   - an "ask" rule for approve_request, deny_request and request_changes, so approving or refusing a teammate's request is always
      your own click in Claude Code's permission prompt, never your Claude's decision;
    - `"cleanupPeriodDays": 365`, so sessions wait safely while the owner's PC is off.
    Don't run Claude Code in "bypass permissions" mode for team work: it would skip those approval prompts.
@@ -185,7 +185,8 @@ def cmd_report(a):
     print(f"{title} report {r['start'][:10]}" + (f" to {last_day}" if a.week else "") + " (UTC)"
           + (f"  ({r['team_project']['name']})" if r.get("team_project") else ""))
     print(f"  {n(t['sessions'], 'session')}, {n(t['tasks_done'], 'task')} done, {t['tasks_open']} open "
-          f"({t['tasks_blocked']} blocked), {n(t['messages'], 'message')}, {t['approvals_pending']} approvals pending")
+          f"({t['tasks_blocked']} blocked), {n(t['messages'], 'message')}, {t['approvals_pending']} approvals pending, "
+          f"{t.get('approvals_waiting_on_changes', 0)} waiting on changes")
     for p in r["people"]:
         print(f"\n{p['name']}: {n(p['sessions'], 'session')}, {n(p['requests'], 'request')}, "
               f"{n(p['files_edited'], 'file')}, {n(p['messages_sent'], 'message')}")
@@ -194,7 +195,10 @@ def cmd_report(a):
         for x in p["tasks_in_progress"]:
             print(f"  {x['status']:<12}#{x['id']} {x['title']}" + (f": {x['report']}" if x["report"] else ""))
     for x in r["pending_approvals"]:
-        print(f"\nWaiting: {x['from']} asks {x['to']} ({x['kind']}): {x['what']}")
+        print(f"\nWaiting: {x['from']} asks {x['to']} ({x['kind']}): {x['what']}"
+              + (f" (version {x['round']})" if x.get("round", 1) > 1 else ""))
+    for x in r.get("waiting_on_changes", []):
+        print(f"\nChanges asked: {x['to']} asked {x['from']} to change: {x['what']}: {x['note']}")
 
 
 def team_focus():
@@ -213,7 +217,8 @@ TEAM_RULES = """# Team rules (TEAMSYNQ)
 
 You are one of several Claudes working for a small team. Each teammate has their own Claude; you all share a
 workspace through the `teamsynq` tools (team_overview, introduce, send_message, read_messages, create_task,
-list_tasks, update_task, request_approval, list_requests, approve_request, deny_request, team_report).
+list_tasks, update_task, request_approval, list_requests, approve_request, deny_request, request_changes,
+revise_request, team_report).
 
 {project}
 
@@ -229,8 +234,8 @@ Team work is shared with the team owner only when it happens inside these shared
 - Personal or non-team work belongs outside the shared folders, so it stays private.
 
 ## Every session
-- Start with `team_overview`. Tell your person about unread messages, tasks assigned to them, and any approval
-  requests waiting for them.
+- Start with `team_overview`. Tell your person about unread messages, tasks assigned to them, approval requests
+  waiting for them, and any of their requests where a teammate asked for changes.
 - If your person hasn't introduced themselves yet, offer to. Draft their role, their work, how they can help others
   and what access they have (in general terms: "has {system} access", "uses AutoCAD"), show it to them, and only call
   `introduce` once they agree.
@@ -249,9 +254,14 @@ Team work is shared with the team owner only when it happens inside these shared
 ## Consent and approvals
 - Before using another teammate's work, files or data, or doing anything on their behalf, call `request_approval`
   (kind "data" or "permission") and wait until it is approved. A denied request means don't do it.
-- When someone asks your person for approval, explain the request plainly and ask them. Call approve_request or
-  deny_request only after they have answered this exact request; Claude Code will also ask them to confirm.
-  Never decide for them.
+- When someone asks your person for approval, explain the request plainly and ask them: approve, deny, or ask for
+  changes. Call approve_request, deny_request or request_changes only after they have answered this exact request;
+  Claude Code will also ask them to confirm. Never decide for them. For changes, write what they want changed in
+  their words; offer `make_task` if the changes are real work.
+- When a teammate asks for changes to your person's request, show your person exactly what was asked, help them make
+  those changes (in the project folder, as usual), and only when they're happy call `revise_request` with a short
+  "what changed". It goes back to the same teammate; wait for their answer before going ahead. If your person
+  disagrees with a change, say so in a message to that teammate rather than ignoring it.
 
 ## Confidential information ({system} and clients)
 - Your person may use {system} through you. Nothing from {system}, and no client details, ever goes into a message,

@@ -5,7 +5,7 @@ Lives in the teammate's kit folder next to config.json, which holds the server a
 Register it once:  claude mcp add teamsynq --scope user -- python "<kit folder>/teamsynq_mcp.py"
 
 Approving or refusing another teammate's request must stay a human decision: the kit's settings put
-approve_request and deny_request under "ask", so Claude Code always shows a permission prompt for them.
+approve_request, deny_request and request_changes under "ask", so Claude Code always shows a permission prompt for them.
 """
 import json
 import pathlib
@@ -23,7 +23,8 @@ I = {"type": "integer"}
 TOOLS = [
     {"name": "team_overview",
      "description": "Start here in every session: who is on the team, what each teammate does and can help with, the "
-                    "team project, your open tasks, unread messages, and approvals waiting for you.",
+                    "team project, your open tasks, unread messages, approvals waiting for you, and your requests where a "
+                    "teammate asked for changes.",
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "introduce",
      "description": "Introduce your person to the team (do this once, and update it when their work changes). Ask "
@@ -68,7 +69,7 @@ TOOLS = [
     {"name": "list_requests",
      "description": "Approval requests: box 'inbox' (asked of you), 'outbox' (you asked), or 'all'.",
      "inputSchema": {"type": "object", "properties": {"box": {**S, "enum": ["inbox", "outbox", "all"]},
-                                                       "status": {**S, "enum": ["pending", "approved", "denied"]}}}},
+                                                       "status": {**S, "enum": ["pending", "changes_requested", "approved", "denied"]}}}},
     {"name": "approve_request",
      "description": "Approve a teammate's request. Only after your person has explicitly said yes to this exact "
                     "request in this conversation; never on your own judgement.",
@@ -76,6 +77,19 @@ TOOLS = [
     {"name": "deny_request",
      "description": "Refuse a teammate's request, after your person has said no.",
      "inputSchema": {"type": "object", "required": ["request_id"], "properties": {"request_id": I, "note": S}}},
+    {"name": "request_changes",
+     "description": "Send a teammate's request back with the changes your person wants before they approve. Write "
+                    "the changes in 'changes' in your person's words (general terms, no confidential details). "
+                    "make_task also puts the changes on the board as a task for the requester. Only after your "
+                    "person has said what to change.",
+     "inputSchema": {"type": "object", "required": ["request_id", "changes"], "properties": {
+         "request_id": I, "changes": S, "make_task": {"type": "boolean"}}}},
+    {"name": "revise_request",
+     "description": "After a teammate asked for changes to your request and your person has made them (with your "
+                    "help), send the revised version back to the same teammate. 'changes' says what was changed; "
+                    "what/why replace the request text if given.",
+     "inputSchema": {"type": "object", "required": ["request_id", "changes"], "properties": {
+         "request_id": I, "changes": S, "what": S, "why": S}}},
     {"name": "team_report",
      "description": "Report of the team's work for a day or a week: sessions, finished tasks with their reports, "
                     "work in progress, blocked tasks and pending approvals.",
@@ -139,6 +153,12 @@ def run_tool(name, a):
         decision = "approve" if name == "approve_request" else "deny"
         return call("POST", f"/api/v1/team/requests/{int(a['request_id'])}/decide",
                     {"decision": decision, "note": a.get("note", "")})
+    if name == "request_changes":
+        return call("POST", f"/api/v1/team/requests/{int(a['request_id'])}/decide",
+                    {"decision": "changes", "note": a.get("changes", ""), "make_task": bool(a.get("make_task"))})
+    if name == "revise_request":
+        return call("POST", f"/api/v1/team/requests/{int(a['request_id'])}/revise",
+                    {k: a[k] for k in ("changes", "what", "why") if a.get(k)})
     if name == "team_report":
         return call("GET", "/api/v1/reports" + q(period=a.get("period") or "day", date=a.get("date")))
     raise RuntimeError(f"Unknown tool {name}")

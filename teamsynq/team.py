@@ -93,8 +93,15 @@ def task_dict(t):
 
 def request_dict(r):
     return {"id": r.id, "from": r.requester, "to": r.approver, "kind": r.kind, "what": r.what, "why": r.why,
-            "task_id": r.task_id, "status": r.status, "note": r.note, "created_at": iso(r.created_at),
-            "decided_at": iso(r.decided_at)}
+            "task_id": r.task_id, "status": r.status, "note": r.note, "round": r.round or 1,
+            "created_at": iso(r.created_at), "decided_at": iso(r.decided_at),
+            "history": json.loads(r.history or "[]")}
+
+
+def add_history(r, by, action, body="", **extra):
+    h = json.loads(r.history or "[]")
+    h.append({"at": iso(datetime.now(timezone.utc)), "by": by, "action": action, "text": body, **extra})
+    r.history = json.dumps(h)
 
 
 # ------------------------------------------------------------------ overview
@@ -119,8 +126,10 @@ def overview(a: Actor = Depends(actor)):
             out["unassigned_tasks"] = db.query(Task).filter(Task.assignee.is_(None), Task.status != "done").count()
             out["approvals_waiting_for_me"] = [request_dict(r) for r in db.query(ShareRequest).filter(
                 ShareRequest.approver == a.id, ShareRequest.status == "pending").order_by(ShareRequest.id)]
+            out["changes_requested_of_me"] = [request_dict(r) for r in db.query(ShareRequest).filter(
+                ShareRequest.requester == a.id, ShareRequest.status == "changes_requested").order_by(ShareRequest.id)]
             out["my_requests_decided_recently"] = [request_dict(r) for r in db.query(ShareRequest).filter(
-                ShareRequest.requester == a.id, ShareRequest.status != "pending").order_by(
+                ShareRequest.requester == a.id, ShareRequest.status.in_(("approved", "denied"))).order_by(
                 ShareRequest.decided_at.desc()).limit(10)]
             out["introduced"] = a.id in intros
         return out
@@ -305,7 +314,9 @@ def request_approval(body: dict, a: Actor = Depends(member_only)):
     try:
         if to == a.id or to not in active_ids(db):
             raise HTTPException(404, f"No other active teammate '{to}'")
-        r = ShareRequest(requester=a.id, approver=to, kind=kind, what=what, why=why, task_id=body.get("task_id"))
+        r = ShareRequest(requester=a.id, approver=to, kind=kind, what=what, why=why, task_id=body.get("task_id"),
+                         round=1, history="[]")
+        add_history(r, a.id, "asked", what, why=why)
         db.add(r)
         db.commit()
         return request_dict(r)
@@ -332,11 +343,17 @@ def list_requests(box: str = "all", status: str = None, a: Actor = Depends(actor
         db.close()
 
 
+DECISIONS = {"approve": "approved", "deny": "denied", "changes": "changes_requested"}
+
+
 @router.post("/team/requests/{request_id}/decide")
 def decide(request_id: int, body: dict, a: Actor = Depends(member_only)):
+    """The asked teammate approves, denies, or asks for changes (note = what to change). Only they can decide."""
     decision, note = text(body, "decision", required=True, limit=20), text(body, "note", limit=1500)
-    if decision not in ("approve", "deny"):
-        raise HTTPException(422, "decision must be 'approve' or 'deny'")
+    if decision not in DECISIONS:
+        raise HTTPException(422, "decision must be 'approve', 'deny' or 'changes'")
+    if decision == "changes" and not note:
+        raise HTTPException(422, "Say what needs to change in 'note'")
     check(note)
     db = SessionLocal()
     try:
@@ -346,9 +363,42 @@ def decide(request_id: int, body: dict, a: Actor = Depends(member_only)):
         if r.approver != a.id:
             raise HTTPException(403, "Only the teammate who was asked can decide this request")
         if r.status != "pending":
-            raise HTTPException(409, f"Already {r.status}")
-        r.status = "approved" if decision == "approve" else "denied"
-        r.note, r.decided_at = note, datetime.now(timezone.utc)
+            raise HTTPException(409, "Waiting for the requester's changes" if r.status == "changes_requested"
+                                else f"Already {r.status}")
+        r.status, r.note, r.decided_at = DECISIONS[decision], note, datetime.now(timezone.utc)
+        extra = {}
+        if decision == "changes" and body.get("make_task"):
+            t = Task(title=f"Changes asked for request #{r.id}", detail=note, created_by=a.id,
+                     assignee=r.requester, status="open")
+            db.add(t)
+            db.flush()
+            extra["task_id"] = t.id
+            r.task_id = r.task_id or t.id
+        add_history(r, a.id, DECISIONS[decision], note, **extra)
+        db.commit()
+        return {**request_dict(r), **({"changes_task_id": extra["task_id"]} if extra else {})}
+    finally:
+        db.close()
+
+
+@router.post("/team/requests/{request_id}/revise")
+def revise(request_id: int, body: dict, a: Actor = Depends(member_only)):
+    """The requester sends a revised version after changes were asked for; it goes back to the same teammate."""
+    changes = text(body, "changes", required=True, limit=1500)
+    what, why = text(body, "what", limit=1500), text(body, "why", limit=1500)
+    check(changes, what, why)
+    db = SessionLocal()
+    try:
+        r = db.get(ShareRequest, request_id)
+        if not r:
+            raise HTTPException(404, "Request not found")
+        if r.requester != a.id:
+            raise HTTPException(403, "Only the teammate who asked can revise this request")
+        if r.status != "changes_requested":
+            raise HTTPException(409, "No changes were asked for" if r.status == "pending" else f"Already {r.status}")
+        r.what, r.why = what or r.what, why or r.why
+        r.status, r.note, r.decided_at, r.round = "pending", "", None, (r.round or 1) + 1
+        add_history(r, a.id, "revised", changes, what=r.what, round=r.round)
         db.commit()
         return request_dict(r)
     finally:
@@ -422,9 +472,11 @@ def report(period: str = "day", date: str = None, a: Actor = Depends(actor)):
                 "tasks_blocked": sum(1 for t in tasks if t.status == "blocked"),
                 "approvals_requested": sum(1 for r in reqs if _in(r.created_at, start, end)),
                 "approvals_decided": sum(1 for r in reqs if _in(r.decided_at, start, end)),
-                "approvals_pending": sum(1 for r in reqs if r.status == "pending")},
+                "approvals_pending": sum(1 for r in reqs if r.status == "pending"),
+                "approvals_waiting_on_changes": sum(1 for r in reqs if r.status == "changes_requested")},
             "people": people,
             "blocked": [task_dict(t) for t in tasks if t.status == "blocked"],
-            "pending_approvals": [request_dict(r) for r in reqs if r.status == "pending"]}
+            "pending_approvals": [request_dict(r) for r in reqs if r.status == "pending"],
+            "waiting_on_changes": [request_dict(r) for r in reqs if r.status == "changes_requested"]}
     finally:
         db.close()

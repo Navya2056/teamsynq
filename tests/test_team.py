@@ -108,6 +108,63 @@ def test_approvals_only_the_asked_teammate_decides(client, owner, team):
     assert client.get("/api/v1/team/requests?box=outbox", headers=ch).json() == []
 
 
+def test_changes_requested_then_revised_then_approved(client, owner, team):
+    (a, ah), (b, bh), (c, ch) = team
+    r = client.post("/api/v1/team/requests", headers=ah, json={
+        "to": b, "kind": "data", "what": "Share my room list for your wiring plan", "why": "So the plan matches"}).json()
+    url = f"/api/v1/team/requests/{r['id']}"
+    # Changes need a note, and only the asked teammate can ask for them.
+    assert client.post(url + "/decide", headers=bh, json={"decision": "changes"}).status_code == 422
+    assert client.post(url + "/decide", headers=ch, json={"decision": "changes", "note": "x"}).status_code == 403
+    # The change note goes through the confidential guard too.
+    assert client.post(url + "/decide", headers=bh, json={
+        "decision": "changes", "note": "Use quote QT-2024-0012 prices"}).status_code == 422
+    ch_r = client.post(url + "/decide", headers=bh, json={
+        "decision": "changes", "note": "Add the kitchen and mark the balcony as outdoor", "make_task": True}).json()
+    assert ch_r["status"] == "changes_requested" and ch_r["changes_task_id"]
+    task = next(t for t in client.get("/api/v1/team/tasks", headers=ah).json() if t["id"] == ch_r["changes_task_id"])
+    assert task["assignee"] == a and task["created_by"] == b and "kitchen" in task["detail"]
+    # Requester's Claude sees it at the start of a session; the approver can't decide again meanwhile.
+    ov = client.get("/api/v1/team/overview", headers=ah).json()
+    assert [x["id"] for x in ov["changes_requested_of_me"]] == [r["id"]]
+    assert all(x["id"] != r["id"] for x in ov["my_requests_decided_recently"])
+    assert client.post(url + "/decide", headers=bh, json={"decision": "approve"}).status_code == 409
+    rep = client.get("/api/v1/reports?period=day", headers=owner).json()
+    assert any(x["id"] == r["id"] for x in rep["waiting_on_changes"]) and rep["totals"]["approvals_waiting_on_changes"] >= 1
+    # Only the requester revises, and only when changes were asked for.
+    assert client.post(url + "/revise", headers=bh, json={"changes": "x"}).status_code == 403
+    assert client.post(url + "/revise", headers=ah, json={}).status_code == 422
+    rev = client.post(url + "/revise", headers=ah, json={
+        "changes": "Kitchen added, balcony marked outdoor", "what": "Share my updated room list"}).json()
+    assert rev["status"] == "pending" and rev["round"] == 2 and rev["what"] == "Share my updated room list"
+    assert rev["note"] == ""
+    assert client.post(url + "/revise", headers=ah, json={"changes": "again"}).status_code == 409
+    assert client.get("/api/v1/team/overview", headers=bh).json()["approvals_waiting_for_me"][0]["round"] == 2
+    done = client.post(url + "/decide", headers=bh, json={"decision": "approve", "note": "Looks right"}).json()
+    assert done["status"] == "approved"
+    assert [h["action"] for h in done["history"]] == ["asked", "changes_requested", "revised", "approved"]
+    assert [h["by"] for h in done["history"]] == [a, b, a, b]
+    assert client.post(url + "/revise", headers=ah, json={"changes": "late"}).status_code == 409
+
+
+def test_old_database_gets_new_request_columns(tmp_path, monkeypatch):
+    from sqlalchemy import create_engine
+    import teamsynq.db as db
+    eng = create_engine("sqlite:///" + str(tmp_path / "old.db"))
+    with eng.begin() as conn:
+        conn.exec_driver_sql("CREATE TABLE share_requests (id INTEGER PRIMARY KEY, requester TEXT, approver TEXT, "
+                             "kind TEXT, what TEXT, why TEXT, task_id INTEGER, status TEXT, note TEXT, "
+                             "created_at DATETIME, decided_at DATETIME)")
+        conn.exec_driver_sql("INSERT INTO share_requests (requester, approver, what, status) VALUES ('a','b','x','pending')")
+    monkeypatch.setattr(db, "engine", eng)
+    db.migrate()
+    db.migrate()  # running twice is harmless
+    with eng.begin() as conn:
+        cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(share_requests)")}
+        row = conn.exec_driver_sql("SELECT round, history FROM share_requests").one()
+    assert {"round", "history"} <= cols and tuple(row) == (1, "[]")
+
+
 def test_day_and_week_reports(client, owner, team):
     (a, ah), (b, bh), _ = team
     t = client.post("/api/v1/team/tasks", headers=ah, json={"title": "Report task", "assignee": a}).json()
@@ -175,7 +232,8 @@ def test_print_hooks_asks_before_approvals(capsys):
     m.print_hooks()
     out = capsys.readouterr()
     settings = json.loads(out.out)
-    assert settings["permissions"]["ask"] == ["mcp__teamsynq__approve_request", "mcp__teamsynq__deny_request"]
+    assert settings["permissions"]["ask"] == ["mcp__teamsynq__approve_request", "mcp__teamsynq__deny_request",
+                                              "mcp__teamsynq__request_changes"]
     assert settings["cleanupPeriodDays"] == 365 and "claude mcp add teamsynq" in out.err
 
 
@@ -186,13 +244,20 @@ def test_mcp_server_protocol(monkeypatch):
     assert m.handle({"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
     names = {t["name"] for t in m.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})["result"]["tools"]}
     assert {"team_overview", "introduce", "send_message", "create_task", "update_task", "request_approval",
-            "approve_request", "deny_request", "team_report"} <= names
+            "approve_request", "deny_request", "request_changes", "revise_request", "team_report"} <= names
     calls = []
     monkeypatch.setattr(m, "call", lambda method, path, body=None: calls.append((method, path, body)) or {"ok": True})
     r = m.handle({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
                   "params": {"name": "approve_request", "arguments": {"request_id": 7, "note": "yes"}}})
     assert json.loads(r["result"]["content"][0]["text"]) == {"ok": True}
     assert calls[-1] == ("POST", "/api/v1/team/requests/7/decide", {"decision": "approve", "note": "yes"})
+    m.handle({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "request_changes", "arguments": {
+        "request_id": 7, "changes": "Add the kitchen", "make_task": True}}})
+    assert calls[-1] == ("POST", "/api/v1/team/requests/7/decide",
+                         {"decision": "changes", "note": "Add the kitchen", "make_task": True})
+    m.handle({"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "revise_request", "arguments": {
+        "request_id": 7, "changes": "Kitchen added"}}})
+    assert calls[-1] == ("POST", "/api/v1/team/requests/7/revise", {"changes": "Kitchen added"})
     m.handle({"jsonrpc": "2.0", "id": 4, "method": "tools/call",
               "params": {"name": "team_report", "arguments": {"period": "week"}}})
     assert calls[-1][1] == "/api/v1/reports?period=week"

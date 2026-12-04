@@ -89,7 +89,9 @@ class ShareRequest(Base):
     what = Column(Text, nullable=False)
     why = Column(Text, default="")
     task_id = Column(Integer)
-    status = Column(String, default="pending")
+    status = Column(String, default="pending")  # pending, changes_requested, approved, denied
     note = Column(Text, default="")
     created_at = Column(DateTime, default=_now)
     decided_at = Column(DateTime)
+    round = Column(Integer, default=1)  # goes up each time the requester sends a revised version
+    history = Column(Text, default="[]")  # JSON list of {at, by, action, text}: the whole back-and-forth

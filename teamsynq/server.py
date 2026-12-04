@@ -11,7 +11,7 @@ from sqlalchemy import func
 from . import config
 from .auth import (_bearer, current_member, end_dashboard_token, is_owner, member_for_token, new_login_code, new_token,
                    owner_token, redeem_login_code, require_owner, token_hash)
-from .db import Base, SessionLocal, engine
+from .db import Base, SessionLocal, engine, migrate
 from .models import Member, Project, TeamSession
 from .projects import match_project
 from .redact import redact
@@ -19,6 +19,7 @@ from .summary import summarize
 from .team import router as team_router
 
 Base.metadata.create_all(engine)
+migrate()
 MAX_UPLOAD = 20 * 1024 * 1024
 ID_RE = re.compile(r"[A-Za-z0-9._-]{1,120}")
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
