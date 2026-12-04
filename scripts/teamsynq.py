@@ -5,6 +5,7 @@
   teamsynq.py project add <id> --name N [--remote URL] [--folder NAME] | project list | project remove <id>
   teamsynq.py member add <id> --name N | member list | member revoke <id>
   teamsynq.py member kit <id> --name N --server URL --home H --folder ABS [--folder ...] [--reactivate]
+  teamsynq.py member rules <id> --folder ABS [--folder ...]   (rewrite a kit's TEAM_RULES.md with the current projects)
   teamsynq.py activity [--member M] [--project P] [--since ISO]
   teamsynq.py show <member> <session_id>
 """
@@ -44,7 +45,9 @@ Only sessions inside the folders listed in `config.json` and started after its `
    The hooks run in the background (`--detach`) so they never slow Claude Code down.
    For reference, this kit was made for `{home}`; its hook command is `{hook_command}`.
 4. Set `"cleanupPeriodDays": 365` in `~/.claude/settings.json` so sessions wait safely while the owner's machine is off.
-5. Check it any time with `python teamsynq_sync.py status`.
+5. Add the team rules for Claude: append the contents of `TEAM_RULES.md` to `~/.claude/CLAUDE.md` (create the file if
+   it doesn't exist). Claude Code then keeps every team project's work and files inside its shared project folder.
+6. Check it any time with `python teamsynq_sync.py status`.
 
 Keep `config.json` private: it contains your personal key. Sessions the server rejects (for example over 20 MB) are
 marked skipped and shown by `status`; if the owner's machine is off, sessions wait and upload later.
@@ -149,7 +152,39 @@ def kit_folders(folders):
     return out
 
 
-def write_kit(member_id, token, server, home, folders, data_dir=None):
+TEAM_RULES = """# Team rules (TEAMSYNQ)
+
+Work on team projects is shared with the team owner through TEAMSYNQ, but only when it happens inside these
+shared folders:
+
+{folders}
+
+{projects}
+
+When the user asks for work on a team project:
+- Work inside that project's folder: `<shared folder>/<Project Name>/`. Open or `cd` into it before starting, and use
+  the folder name exactly as listed above (same spelling and spaces). If the folder doesn't exist yet, create it there.
+- Save every file you create or change for the project (documents, spreadsheets, drawings, code, exports, notes)
+  inside that project folder or its subfolders. Never leave project files on the Desktop, in Downloads or in temp folders.
+- If it isn't clear which project the work belongs to, ask the user before saving anything.
+- Keep one project per session where possible; start a new session when switching projects.
+- Personal or non-team work belongs outside the shared folders, so it stays private.
+- Never put passwords, API keys or other secrets into project files or chat. TEAMSYNQ redacts common secrets,
+  but only as a safety net.
+"""
+
+
+def team_rules(folders, projects) -> str:
+    listed = "\n".join(f"- `{f}`" for f in folders)
+    if projects:
+        names = "\n".join(f"- **{p['name']}**: folder `{p['folder'] or p['id']}`" for p in projects)
+        proj = "Team projects (each in its own folder directly inside a shared folder):\n\n" + names
+    else:
+        proj = "Team projects: none fixed yet. Ask the user which project the work is for and use that as the folder name."
+    return TEAM_RULES.format(folders=listed, projects=proj)
+
+
+def write_kit(member_id, token, server, home, folders, data_dir=None, projects=None):
     """Write the teammate's kit folder; returns its path. Folders are kept exactly as typed."""
     kit = Path(data_dir or DATA) / "kits" / member_id
     kit.mkdir(parents=True, exist_ok=True)
@@ -161,6 +196,7 @@ def write_kit(member_id, token, server, home, folders, data_dir=None):
     interpreter = "python" if re.match(r"^[A-Za-z]:", home) else "python3"
     hook = f'{interpreter} "{home}/.teamsynq-sync/teamsynq_sync.py" sync --hook --detach'
     (kit / "README.md").write_text(KIT_README.format(home=home, hook_command=hook), encoding="utf-8")
+    (kit / "TEAM_RULES.md").write_text(team_rules(folders, projects or []), encoding="utf-8")
     return kit
 
 
@@ -175,6 +211,12 @@ def cmd_member(a):
                   f"last seen {m['last_seen_at'] or 'never'}")
     elif a.action == "revoke":
         print(json.dumps(api("POST", f"/api/v1/members/{a.id}/revoke", {})))
+    elif a.action == "rules":
+        kit = DATA / "kits" / a.id
+        kit.mkdir(parents=True, exist_ok=True)
+        (kit / "TEAM_RULES.md").write_text(team_rules(kit_folders(a.folder), api("GET", "/api/v1/projects")),
+                                           encoding="utf-8")
+        print("Written:", kit / "TEAM_RULES.md")
     else:  # kit
         folders = kit_folders(a.folder)
         members = {m["id"]: m for m in api("GET", "/api/v1/members")}
@@ -185,7 +227,7 @@ def cmd_member(a):
             print("WARNING: this member's key was replaced; their previous key no longer works.")
         else:
             r = api("POST", "/api/v1/members", {"id": a.id, "name": a.name})
-        kit = write_kit(a.id, r["token"], a.server, a.home, folders)
+        kit = write_kit(a.id, r["token"], a.server, a.home, folders, projects=api("GET", "/api/v1/projects"))
         print("Kit written to:", kit)
         print("Send this folder privately: its config.json contains the member's key.")
 
@@ -237,10 +279,12 @@ def main(argv=None):
     mem.add_parser("list")
     m = mem.add_parser("revoke"); m.add_argument("id")
     m = mem.add_parser("kit"); m.add_argument("id"); m.add_argument("--name", required=True)
-    m.add_argument("--server", required=True, help="URL teammates use, e.g. http://<tailscale-ip>:8710")
+    m.add_argument("--server", required=True, help="URL teammates use, e.g. http://<private-network-address>:8710")
     m.add_argument("--home", required=True, help="the teammate's home folder, e.g. C:/Users/<name> or /Users/<name>")
     m.add_argument("--folder", action="append", required=True, help="absolute project folder on their machine")
     m.add_argument("--reactivate", action="store_true")
+    m = mem.add_parser("rules"); m.add_argument("id")
+    m.add_argument("--folder", action="append", required=True, help="absolute shared folder on their machine")
     for sp in mem.choices.values():
         sp.set_defaults(fn=cmd_member)
 

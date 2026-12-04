@@ -162,7 +162,7 @@ def create_app(host: str = None, require_keys: bool = None) -> FastAPI:
         size = len(safe.encode())
         db = SessionLocal()
         try:
-            project = match_project(db.query(Project).all(), hint.get("remote"), hint.get("name"))
+            project = match_project(db.query(Project).all(), hint.get("remote"), hint.get("name"), body.get("cwd"))
             row = db.query(TeamSession).filter_by(member_id=member.id, session_id=sid).first()
             if row and size < row.transcript_size:
                 return {"stored": False, "reason": "shorter transcript ignored", "session_id": sid}

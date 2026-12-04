@@ -20,17 +20,27 @@ Claude Code session ends/starts
    | Variable | Default | Meaning |
    |---|---|---|
    | `TEAMSYNQ_DATA_DIR` | `~/.teamsynq` | Where the data is stored |
-   | `TEAMSYNQ_HOST` | `127.0.0.1` | Address the server listens on. Set it to your Tailscale IP so teammates can reach it |
+   | `TEAMSYNQ_HOST` | `127.0.0.1` | Address the server listens on. Set it to your private-network IP (for example NetBird or Tailscale) so teammates can reach it |
    | `TEAMSYNQ_PORT` | `8710` | Port the server listens on |
+   | `TEAMSYNQ_REQUIRE_KEYS` | off | Demand a key even on localhost, for example when a tunnel forwards traffic to `127.0.0.1` |
 
    On any address other than localhost, every request except `/health` needs the owner key or a member key.
-   Never expose TEAMSYNQ to the public internet. Use Tailscale or another private network.
+   Never expose TEAMSYNQ to the public internet. Use a private network such as [NetBird](https://netbird.io) or [Tailscale](https://tailscale.com). With NetBird, teammates can join with a single-use setup key and don't need accounts of their own.
 3. **Projects** (optional): `project add <id> --name N --remote <git URL> --folder <folder name>`.
-   Uploads are matched by git remote first, then by folder name. Anything unmatched goes to the `inbox` project.
+   Uploads are matched by git remote first, then by folder name: the session's folder or any folder above it, so work
+   in a subfolder of a project folder still counts. Anything unmatched goes to the `inbox` project.
+
+   **Recommended layout:** give every teammate one shared folder (for example `C:/Users/<name>/Team`) with one folder
+   per project directly inside it, named exactly as in `project add --folder`. Use that shared folder as the kit's
+   `--folder`, so new projects are covered without new kits.
 4. **Teammates:** only after they agree, run:
-   `member kit <id> --name N --server http://<tailscale-ip>:8710 --home <their home folder> --folder <absolute project folder> [--folder ...]`.
+   `member kit <id> --name N --server http://<private-network address>:8710 --home <their home folder> --folder <absolute project folder> [--folder ...]`.
    - Folders are kept exactly as you type them, so Windows and macOS paths both work. Relative folders are refused.
    - Running `member kit` again for an existing member replaces their key; the old key stops working.
+   - Each kit includes `TEAM_RULES.md`, instructions for the teammate's Claude Code: work and save every file for a
+     team project inside its project folder, ask when the project is unclear, and keep personal work outside the
+     shared folders. It lists the projects that exist when the kit is made. After adding projects, run
+     `member rules <id> --folder <same folders>` and send the teammate the new `TEAM_RULES.md`.
    - `member revoke <id>` blocks a member immediately. A revoked member needs `member kit ... --reactivate` to get access back.
 5. **Review:**
    - `status` shows the counts of members, projects and sessions.
@@ -44,7 +54,9 @@ Claude Code session ends/starts
    - The hooks use full paths and `--detach`, so they return immediately and never slow Claude Code down.
    - A lock file stops two syncs from running at once.
 3. Set `"cleanupPeriodDays": 365` in `~/.claude/settings.json`. Otherwise Claude Code can delete old sessions before they're sent.
-4. Check progress any time with `python teamsynq_sync.py status`. It shows pending and skipped sessions, plus the last success, last attempt and last error.
+4. Append the kit's `TEAM_RULES.md` to `~/.claude/CLAUDE.md` (create it if missing), so Claude Code keeps each team
+   project's work and files inside its project folder.
+5. Check progress any time with `python teamsynq_sync.py status`. It shows pending and skipped sessions, plus the last success, last attempt and last error.
    You can also run `python teamsynq_sync.py sync` by hand, or from a scheduled task.
 
 ## What is collected

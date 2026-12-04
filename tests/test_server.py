@@ -99,7 +99,13 @@ def test_project_matching_by_remote_then_folder_else_inbox(client, owner):
     by_remote = _upload(client, token, sid="s1", project={"name": "x", "remote": f"https://github.com/example/repo-{pid}"})
     by_folder = _upload(client, token, sid="s2", project={"name": folder.upper(), "remote": ""})
     unknown = _upload(client, token, sid="s3", project={"name": "unknown", "remote": ""})
-    assert [r.json()["project_id"] for r in (by_remote, by_folder, unknown)] == [pid, pid, "inbox"]
+    # Work in a subfolder of the project folder still counts, on Windows and macOS paths.
+    win_sub = _upload(client, token, sid="s4", project={"name": "src", "remote": ""},
+                      cwd=f"C:\\Users\\alex\\Team\\{folder}\\src")
+    mac_sub = _upload(client, token, sid="s5", project={"name": "notes", "remote": ""},
+                      cwd=f"/Users/alex/Team/{folder}/docs/notes")
+    assert [r.json()["project_id"] for r in (by_remote, by_folder, unknown, win_sub, mac_sub)] == [
+        pid, pid, "inbox", pid, pid]
     assert client.post("/api/v1/projects", headers=owner, json={"id": pid, "name": "dup"}).status_code == 409
     assert client.delete(f"/api/v1/projects/{pid}", headers=owner).status_code == 200
 
