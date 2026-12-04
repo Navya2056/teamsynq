@@ -23,4 +23,4 @@ def test_kit_includes_team_rules_for_claude(tmp_path):
     assert "`C:/Users/alex/Team`" in rules and "**Web app**: folder `Web App`" in rules
     assert "TEAM_RULES.md" in (kit / "README.md").read_text(encoding="utf-8")
     empty = cli.team_rules(["/Users/sam/Team"], [])
-    assert "none fixed yet" in empty and "`/Users/sam/Team`" in empty
+    assert "Not decided yet" in empty and "`/Users/sam/Team`" in empty

@@ -33,3 +33,63 @@ class TeamSession(Base):
     started_at = Column(String)
     ended_at = Column(String)
     updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+def _now():
+    return datetime.now(timezone.utc)
+
+class Setting(Base):
+    """Small key/value settings, e.g. the team's current project."""
+    __tablename__ = "settings"
+    key = Column(String, primary_key=True)
+    value = Column(Text, default="")
+
+class Intro(Base):
+    """What a teammate's Claude says about its person: their work, how they can help, what access they have."""
+    __tablename__ = "intros"
+    member_id = Column(String, primary_key=True)
+    role = Column(Text, default="")
+    work = Column(Text, default="")
+    can_help = Column(Text, default="")
+    access = Column(Text, default="")
+    updated_at = Column(DateTime, default=_now)
+
+class Message(Base):
+    """A message between teammates' Claudes; recipient is a member id or "all"."""
+    __tablename__ = "messages"
+    id = Column(Integer, primary_key=True)
+    sender = Column(String, nullable=False)
+    recipient = Column(String, nullable=False)
+    body = Column(Text, nullable=False)
+    reply_to = Column(Integer)
+    task_id = Column(Integer)
+    created_at = Column(DateTime, default=_now)
+    read_by = Column(Text, default="[]")
+
+class Task(Base):
+    """A piece of the team project, split out by a Claude and reported on when done."""
+    __tablename__ = "tasks"
+    id = Column(Integer, primary_key=True)
+    title = Column(Text, nullable=False)
+    detail = Column(Text, default="")
+    created_by = Column(String, nullable=False)
+    assignee = Column(String)
+    status = Column(String, default="open")
+    report = Column(Text, default="")
+    created_at = Column(DateTime, default=_now)
+    updated_at = Column(DateTime, default=_now)
+    done_at = Column(DateTime)
+
+class ShareRequest(Base):
+    """A request to use another teammate's data or to act with their permission; only that teammate decides."""
+    __tablename__ = "share_requests"
+    id = Column(Integer, primary_key=True)
+    requester = Column(String, nullable=False)
+    approver = Column(String, nullable=False)
+    kind = Column(String, default="data")
+    what = Column(Text, nullable=False)
+    why = Column(Text, default="")
+    task_id = Column(Integer)
+    status = Column(String, default="pending")
+    note = Column(Text, default="")
+    created_at = Column(DateTime, default=_now)
+    decided_at = Column(DateTime)

@@ -2,6 +2,7 @@
 """Opt-in, stdlib-only store-and-forward sync for selected Claude sessions."""
 import argparse
 import datetime
+import fnmatch
 import glob
 import json
 import os
@@ -54,6 +55,45 @@ def setup(args):
     ROOT.mkdir(parents=True, exist_ok=True)
     CONFIG.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
     print("Team sync configured.")
+
+
+def withhold(text, patterns, label="private tool"):
+    """Strip calls to private tools (for example a company system such as a CRM) before anything leaves this PC.
+
+    Each matching tool call keeps only a neutral name ("Used <label>") and loses its inputs; its result is replaced
+    with a short note. Patterns are matched against tool names, ignoring case, e.g. "mcp__*crm*".
+    """
+    if not patterns:
+        return text
+    pats = [p.lower() for p in patterns]
+    hits = set()
+    events = []
+    for line in text.splitlines():
+        try:
+            events.append(json.loads(line))
+        except ValueError:
+            events.append(None)
+    for ev in events:
+        content = isinstance(ev, dict) and isinstance(ev.get("message"), dict) and ev["message"].get("content")
+        if isinstance(content, list):
+            for c in content:
+                if isinstance(c, dict) and c.get("type") == "tool_use" and \
+                        any(fnmatch.fnmatchcase(str(c.get("name", "")).lower(), p) for p in pats):
+                    hits.add(c.get("id"))
+                    c["name"], c["input"] = "Used " + label, {}
+    if not hits:
+        return text
+    for ev in events:
+        content = isinstance(ev, dict) and isinstance(ev.get("message"), dict) and ev["message"].get("content")
+        if isinstance(content, list):
+            for c in content:
+                if isinstance(c, dict) and c.get("type") == "tool_result" and c.get("tool_use_id") in hits:
+                    c["content"] = f"[{label} data withheld: it stays on this PC]"
+            if isinstance(ev, dict) and ev.get("toolUseResult") is not None and any(
+                    isinstance(c, dict) and c.get("tool_use_id") in hits for c in content):
+                ev["toolUseResult"] = f"[{label} data withheld]"
+    out = [json.dumps(ev) if ev is not None else line for ev, line in zip(events, text.splitlines())]
+    return "\n".join(out) + ("\n" if text.endswith("\n") else "")
 
 
 def normal(path):
@@ -155,6 +195,7 @@ def _sync(hook=False):
                         remote = result.stdout.strip()
                 except Exception:
                     pass
+                text = withhold(text, cfg.get("withhold_tools") or [], cfg.get("withhold_label") or "private tool")
                 body = {"session_id": p.stem, "project": {"name": pathlib.Path(cwd).name, "remote": remote},
                         "cwd": cwd, "started_at": first, "ended_at": None, "transcript": text}
                 payload_size = len(json.dumps(body).encode())
@@ -235,12 +276,21 @@ def sync(hook=False, detach=False):
     return _locked_sync(hook)
 
 
+APPROVAL_TOOLS = ["mcp__teamsynq__approve_request", "mcp__teamsynq__deny_request"]
+
+
 def print_hooks():
+    """Settings to merge into ~/.claude/settings.json: sync hooks, approvals always asked, sessions kept a year."""
     path = str(pathlib.Path(__file__).resolve()).replace("\\", "/")
     interpreter = "python" if os.name == "nt" else "python3"
     command = f'{interpreter} "{path}" sync --hook --detach'
     print(json.dumps({"hooks": {name: [{"hooks": [{"type": "command", "command": command}]}]
-                              for name in ("SessionStart", "SessionEnd")}}, indent=2))
+                                for name in ("SessionStart", "SessionEnd")},
+                      "permissions": {"ask": APPROVAL_TOOLS},
+                      "cleanupPeriodDays": 365}, indent=2))
+    mcp = str(pathlib.Path(__file__).resolve().with_name("teamsynq_mcp.py")).replace("\\", "/")
+    print(f'\nThen register the team tools once:\n  claude mcp add teamsynq --scope user -- {interpreter} "{mcp}"',
+          file=sys.stderr)
 
 
 def main():

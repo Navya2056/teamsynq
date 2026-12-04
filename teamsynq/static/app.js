@@ -3,7 +3,9 @@
 
 const KEY = "teamsynq.dashboard";
 const $ = (id) => document.getElementById(id);
-const state = { members: [], projects: [], sessions: [], selected: null, view: "activity" };
+const VIEWS = ["reports", "board", "messages", "approvals", "activity", "members", "projects"];
+const state = { members: [], projects: [], sessions: [], intros: [], tasks: [], messages: [], requests: [],
+                overview: {}, report: null, selected: null, view: "reports" };
 
 function el(tag, props = {}, ...children) {
   const n = document.createElement(tag);
@@ -31,7 +33,7 @@ async function signIn() {
 }
 
 function showSignIn(message) {
-  for (const id of ["tabs", "refresh", "signout", "view-activity", "view-members", "view-projects"]) $(id).hidden = true;
+  for (const id of ["tabs", "refresh", "signout", ...VIEWS.map((v) => "view-" + v)]) $(id).hidden = true;
   $("signin").hidden = false;
   if (message) $("signin-msg").textContent = message + " Open it again with:";
 }
@@ -70,8 +72,12 @@ const short = (path) => String(path).split(/[\\/]/).slice(-2).join("/");
 
 // ------------------------------------------------------------------ load + render
 async function load() {
-  [state.members, state.projects, state.sessions] = await Promise.all([
-    api("/api/v1/members"), api("/api/v1/projects"), api("/api/v1/activity")]);
+  [state.members, state.projects, state.sessions, state.intros, state.tasks, state.messages, state.requests,
+   state.overview] = await Promise.all([
+    api("/api/v1/members"), api("/api/v1/projects"), api("/api/v1/activity"), api("/api/v1/team/intros"),
+    api("/api/v1/team/tasks"), api("/api/v1/team/messages?limit=300"), api("/api/v1/team/requests"),
+    api("/api/v1/team/overview")]);
+  await loadReport();
   $("updated").textContent = "Updated " + new Date().toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
   fillFilters();
   render();
@@ -85,6 +91,7 @@ function fillFilters() {
     sel.value = items.some(([val]) => val === v) ? v : "";
   };
   keep($("f-member"), state.members.map((m) => [m.id, m.display_name]));
+  keep($("m-member"), state.members.map((m) => [m.id, m.display_name]));
   const ids = new Set([...state.projects.map((p) => p.id), ...state.sessions.map((s) => s.project_id)]);
   keep($("f-project"), [...ids].sort().map((id) => [id, projectName(id)]));
 }
@@ -98,8 +105,12 @@ function filtered() {
 }
 
 function render() {
-  for (const v of ["activity", "members", "projects"]) $("view-" + v).hidden = state.view !== v;
+  for (const v of VIEWS) $("view-" + v).hidden = state.view !== v;
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.view === state.view));
+  if (state.view === "reports") renderReport();
+  if (state.view === "board") renderBoard();
+  if (state.view === "messages") renderMessages();
+  if (state.view === "approvals") renderRequests();
   if (state.view === "activity") renderActivity();
   if (state.view === "members") renderMembers();
   if (state.view === "projects") renderProjects();
@@ -130,8 +141,13 @@ function renderActivity() {
 }
 
 function renderMembers() {
+  const intro = (id) => state.intros.find((i) => i.member_id === id);
   $("member-rows").replaceChildren(...state.members.map((m) => el("tr", {},
-    el("td", {}, m.display_name), el("td", {}, el("code", {}, m.id)),
+    el("td", {}, el("div", {}, m.display_name), el("code", { class: "small muted" }, m.id)),
+    el("td", {}, intro(m.id) ? el("div", {}, el("b", {}, intro(m.id).role), el("div", {}, intro(m.id).work))
+                             : el("span", { class: "muted" }, "Not introduced yet")),
+    el("td", {}, intro(m.id) ? intro(m.id).can_help : ""),
+    el("td", {}, intro(m.id) ? intro(m.id).access : ""),
     el("td", {}, el("span", { class: "pill" + (m.revoked ? " bad" : "") }, m.revoked ? "Revoked" : "Active")),
     el("td", { title: m.last_seen_at || "" }, ago(m.last_seen_at)),
     el("td", { class: "n" }, state.sessions.filter((s) => s.member_id === m.id).length))));
@@ -147,6 +163,93 @@ function renderProjects() {
     el("td", {}, name), el("td", {}, el("code", {}, id)), el("td", {}, folder), el("td", {}, remote),
     el("td", { class: "n" }, state.sessions.filter((s) => s.project_id === id).length))));
   $("projects-empty").hidden = rows.length > 0;
+}
+
+// ------------------------------------------------------------------ reports, board, messages, approvals
+const STATUS = { open: "To do", in_progress: "In progress", blocked: "Blocked", done: "Done" };
+const REQ = { pending: "wait", approved: "ok", denied: "bad" };
+
+async function loadReport() {
+  const q = new URLSearchParams({ period: $("r-period").value });
+  if ($("r-date").value) q.set("date", $("r-date").value);
+  state.report = await api("/api/v1/reports?" + q);
+}
+
+function tile(num, label) {
+  return el("div", { class: "tile" }, el("div", { class: "num" }, num), el("div", { class: "lbl" }, label));
+}
+
+function renderReport() {
+  const r = state.report;
+  if (!r) return;
+  const t = r.totals;
+  const end = new Date(new Date(r.end) - 1);
+  $("r-range").textContent = (r.period === "week" ? `${fmtDay(r.start)} – ${fmtDay(end.toISOString())}` : fmtDay(r.start))
+    + (r.team_project ? ` · ${r.team_project.name}` : "") + " · UTC";
+  $("r-tiles").replaceChildren(tile(t.tasks_done, "Tasks done"), tile(t.tasks_open, `Open tasks (${t.tasks_blocked} blocked)`),
+    tile(t.sessions, "Claude sessions"), tile(t.approvals_pending, "Approvals waiting"));
+  const people = r.people.filter((p) => p.sessions || p.tasks_done.length || p.tasks_in_progress.length || p.messages_sent);
+  $("r-people").replaceChildren(...(people.length ? people.map((p) => el("div", { class: "card person" },
+    el("h3", {}, p.name),
+    el("div", { class: "muted small" }, `${plural(p.sessions, "session")} · ${plural(p.requests, "request")} · `
+      + `${plural(p.files_edited, "file")} edited · ${plural(p.messages_sent, "message")} sent`),
+    p.tasks_done.length ? el("div", {}, el("h4", {}, "Finished"),
+      el("ul", {}, p.tasks_done.map((x) => el("li", {}, el("b", {}, x.title), x.report ? " — " + x.report : "")))) : null,
+    p.tasks_in_progress.length ? el("div", {}, el("h4", {}, "Working on"),
+      el("ul", {}, p.tasks_in_progress.map((x) => el("li", {}, el("b", {}, x.title), ` (${STATUS[x.status]})`,
+        x.report ? " — " + x.report : "")))) : null,
+    p.session_titles.length ? el("div", {}, el("h4", {}, "Claude sessions"),
+      el("ul", {}, p.session_titles.map((x) => el("li", {}, x)))) : null))
+    : [el("div", { class: "card empty" }, "Nothing recorded for this " + r.period + " yet.")]));
+  const att = [];
+  if (r.blocked.length) att.push(el("div", { class: "card person" }, el("h3", {}, "Blocked"),
+    el("ul", {}, r.blocked.map((x) => el("li", {}, el("b", {}, x.title), ` — ${memberName(x.assignee || "")}`,
+      x.report ? ": " + x.report : "")))));
+  if (r.pending_approvals.length) att.push(el("div", { class: "card person" }, el("h3", {}, "Waiting for approval"),
+    el("ul", {}, r.pending_approvals.map((x) => el("li", {},
+      `${memberName(x.from)} asks ${memberName(x.to)}: ${x.what}`)))));
+  $("r-attention").replaceChildren(...att);
+}
+
+function fmtDay(iso) {
+  return new Date(iso).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+}
+
+function renderBoard() {
+  const p = state.overview.team_project;
+  $("board-project").textContent = p ? `Team project: ${p.name}` : "Team project not chosen yet (teamsynq.py project focus <id>).";
+  $("board").replaceChildren(...Object.entries(STATUS).map(([key, label]) => {
+    const items = state.tasks.filter((t) => t.status === key);
+    return el("div", { class: "col" }, el("h3", {}, `${label} (${items.length})`),
+      items.length ? items.map((t) => el("div", { class: "task" },
+        el("div", { class: "t" }, t.title),
+        el("div", { class: "s" }, (t.assignee ? memberName(t.assignee) : "Unassigned") + ` · by ${memberName(t.created_by)}`
+          + ` · ${fmt(t.updated_at)}`),
+        t.detail ? el("div", { class: "r muted" }, t.detail) : null,
+        t.report ? el("div", { class: "r" }, t.report) : null))
+        : el("p", { class: "muted small" }, "None"));
+  }));
+}
+
+function renderMessages() {
+  const who = $("m-member").value;
+  const rows = state.messages.filter((m) => !who || m.from === who || m.to === who);
+  $("msgs").replaceChildren(...rows.map((m) => el("div", { class: "m" },
+    el("div", { class: "h" }, `${memberName(m.from)} → ${m.to === "all" ? "Everyone" : memberName(m.to)} · ${fmt(m.created_at)}`
+      + (m.reply_to ? ` · reply to #${m.reply_to}` : "") + (m.task_id ? ` · task #${m.task_id}` : "")),
+    el("div", { class: "b" }, m.body))));
+  $("msgs-empty").hidden = rows.length > 0;
+}
+
+function renderRequests() {
+  $("req-rows").replaceChildren(...state.requests.map((r) => el("tr", {},
+    el("td", {}, fmt(r.created_at)), el("td", {}, memberName(r.from)), el("td", {}, memberName(r.to)),
+    el("td", {}, r.kind === "data" ? "Use their data" : "Act for them"),
+    el("td", {}, el("div", {}, r.what), r.why ? el("div", { class: "muted small" }, "Why: " + r.why) : null,
+      r.note ? el("div", { class: "muted small" }, "Note: " + r.note) : null),
+    el("td", {}, el("span", { class: "pill " + REQ[r.status] }, r.status[0].toUpperCase() + r.status.slice(1)),
+      r.decided_at ? el("div", { class: "muted small" }, fmt(r.decided_at)) : null))));
+  $("req-empty").hidden = state.requests.length > 0;
 }
 
 // ------------------------------------------------------------------ session detail
@@ -245,6 +348,8 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.querySelectorAll("#tabs button").forEach((b) =>
     b.addEventListener("click", () => { state.view = b.dataset.view; render(); }));
   for (const id of ["f-member", "f-project", "f-since", "f-text"]) $(id).addEventListener("input", renderActivity);
+  $("m-member").addEventListener("input", renderMessages);
+  for (const id of ["r-period", "r-date"]) $(id).addEventListener("input", () => loadReport().then(renderReport).catch(() => {}));
   $("refresh").addEventListener("click", () => load().catch(() => {}));
   $("signout").addEventListener("click", async () => {
     await api("/api/v1/dashboard/logout", { method: "POST" }).catch(() => {});

@@ -66,3 +66,23 @@ details.tool summary { cursor: pointer; color: var(--muted); font-size: 12px; }
 .list { overflow-x: auto; }
 td { overflow-wrap: anywhere; }
 select { max-width: 220px; }
+.board { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; align-items: start; }
+.col { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px; min-height: 120px; }
+.col h3 { margin: 0 0 10px; font-size: 13px; color: var(--muted); font-weight: 600; }
+.task { border: 1px solid var(--line); border-radius: 10px; padding: 10px; margin-bottom: 8px; background: var(--bg); }
+.task .t { font-weight: 600; margin-bottom: 4px; }
+.task .s { color: var(--muted); font-size: 12px; }
+.task .r { margin-top: 6px; white-space: pre-wrap; font-size: 13px; }
+.feed { padding: 8px 16px; }
+.feed .m { padding: 10px 0; border-bottom: 1px solid var(--line); }
+.feed .m:last-child { border-bottom: 0; }
+.feed .h { color: var(--muted); font-size: 12px; margin-bottom: 4px; }
+.feed .b { white-space: pre-wrap; }
+.person { padding: 16px 18px; margin-bottom: 12px; }
+.person h3 { margin: 0 0 4px; font-size: 15px; }
+.person ul { margin: 6px 0 0; padding-left: 18px; }
+.pill.ok { color: #2f8a4e; }
+.pill.wait { color: #b7791f; }
+.small { font-size: 12px; }
+@media (max-width: 1000px) { .board { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.person h4 { margin: 12px 0 2px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }

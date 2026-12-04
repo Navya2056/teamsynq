@@ -16,6 +16,7 @@ from .models import Member, Project, TeamSession
 from .projects import match_project
 from .redact import redact
 from .summary import summarize
+from .team import router as team_router
 
 Base.metadata.create_all(engine)
 MAX_UPLOAD = 20 * 1024 * 1024
@@ -267,6 +268,7 @@ def create_app(host: str = None, require_keys: bool = None) -> FastAPI:
         finally:
             db.close()
 
+    app.include_router(team_router)
     return app
 
 

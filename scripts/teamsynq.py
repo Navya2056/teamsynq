@@ -3,8 +3,11 @@
 
   teamsynq.py serve | up | status | dashboard [--print]
   teamsynq.py project add <id> --name N [--remote URL] [--folder NAME] | project list | project remove <id>
+  teamsynq.py project focus <id>                     (the one team project the Claudes split and report on)
+  teamsynq.py report [--week] [--date YYYY-MM-DD]    (who did what, finished tasks, blocked work, approvals)
   teamsynq.py member add <id> --name N | member list | member revoke <id>
   teamsynq.py member kit <id> --name N --server URL --home H --folder ABS [--folder ...] [--reactivate]
+                     [--withhold-tool PATTERN ...] [--withhold-label "Company CRM"]
   teamsynq.py member rules <id> --folder ABS [--folder ...]   (rewrite a kit's TEAM_RULES.md with the current projects)
   teamsynq.py activity [--member M] [--project P] [--since ISO]
   teamsynq.py show <member> <session_id>
@@ -17,6 +20,7 @@ import shutil
 import subprocess
 import sys
 import time
+from datetime import datetime, timedelta
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -34,24 +38,32 @@ PORT = str(os.environ.get("TEAMSYNQ_PORT") or _FILE.get("port") or 8710)
 # The CLI runs on the server's machine: it uses the bound address (loopback when bound to all addresses).
 URL = f"http://{'127.0.0.1' if HOST in ('0.0.0.0', '::') else HOST}:{PORT}"
 CLIENT = Path(__file__).with_name("teamsynq_sync.py")
+MCP = Path(__file__).with_name("teamsynq_mcp.py")
 
-KIT_README = """# TEAMSYNQ sync kit
+KIT_README = """# TEAMSYNQ kit
 
-This folder lets your Claude Code sessions in the agreed project folders be shared with the team owner.
-Only sessions inside the folders listed in `config.json` and started after its `since` date are ever read or uploaded.
+This folder connects your Claude Code to the team: your Claude can introduce you, message the other teammates'
+Claudes, take and report on tasks, and ask for (or give) approval before anyone's data is used. Your Claude Code
+sessions in the agreed folders are also shared with the team owner.
+Only sessions inside the folders listed in `config.json`, started after its `since` date, are ever read or uploaded.{withheld}
 
 1. Install Python 3 if it is not already installed.
 2. Copy this whole folder to `{home}/.teamsynq-sync`.
-3. In that folder run `python teamsynq_sync.py print-hooks` and merge the JSON it prints into `~/.claude/settings.json`.
-   The hooks run in the background (`--detach`) so they never slow Claude Code down.
-   For reference, this kit was made for `{home}`; its hook command is `{hook_command}`.
-4. Set `"cleanupPeriodDays": 365` in `~/.claude/settings.json` so sessions wait safely while the owner's machine is off.
-5. Add the team rules for Claude: append the contents of `TEAM_RULES.md` to `~/.claude/CLAUDE.md` (create the file if
-   it doesn't exist). Claude Code then keeps every team project's work and files inside its shared project folder.
-6. Check it any time with `python teamsynq_sync.py status`.
+3. In that folder run `python teamsynq_sync.py print-hooks`. Merge the JSON it prints into `~/.claude/settings.json`
+   (keep anything already there). It adds:
+   - the sync hooks, which run in the background and never slow Claude Code down
+     (this kit was made for `{home}`; its hook command is `{hook_command}`);
+   - an "ask" rule for approve_request and deny_request, so approving or refusing a teammate's request is always
+     your own click in Claude Code's permission prompt, never your Claude's decision;
+   - `"cleanupPeriodDays": 365`, so sessions wait safely while the owner's PC is off.
+   Don't run Claude Code in "bypass permissions" mode for team work: it would skip those approval prompts.
+4. Register the team tools once (it prints this command too):
+   `claude mcp add teamsynq --scope user -- {interpreter} "{home}/.teamsynq-sync/teamsynq_mcp.py"`
+5. Append the contents of `TEAM_RULES.md` to `~/.claude/CLAUDE.md` (create the file if it doesn't exist).
+6. Start Claude Code in your team folder and say "introduce me to the team". Check the text it writes before it's sent.
+7. Check the sync any time with `python teamsynq_sync.py status`.
 
-Keep `config.json` private: it contains your personal key. Sessions the server rejects (for example over 20 MB) are
-marked skipped and shown by `status`; if the owner's machine is off, sessions wait and upload later.
+Keep `config.json` private: it contains your personal key.
 """
 
 
@@ -152,8 +164,41 @@ def cmd_project(a):
     elif a.action == "list":
         for p in api("GET", "/api/v1/projects"):
             print(f"{p['id']}\t{p['name']}\t{p['remote'] or '-'}\t{p['folder'] or '-'}")
+    elif a.action == "focus":
+        r = api("PUT", "/api/v1/team/project", {"id": a.id})
+        print("Team project:", (r["team_project"] or {}).get("name", "none"))
+        print("Run `member rules <id> --folder ...` for each teammate and send them the new TEAM_RULES.md.")
     else:
         print(json.dumps(api("DELETE", f"/api/v1/projects/{a.id}")))
+
+
+def n(count, word):
+    return f"{count} {word}{'' if count == 1 else 's'}"
+
+
+def cmd_report(a):
+    q = urllib.parse.urlencode({"period": "week" if a.week else "day", **({"date": a.date} if a.date else {})})
+    r = api("GET", "/api/v1/reports?" + q)
+    t = r["totals"]
+    title = "Week" if a.week else "Day"
+    last_day = (datetime.fromisoformat(r["end"]) - timedelta(days=1)).date().isoformat()
+    print(f"{title} report {r['start'][:10]}" + (f" to {last_day}" if a.week else "") + " (UTC)"
+          + (f"  ({r['team_project']['name']})" if r.get("team_project") else ""))
+    print(f"  {n(t['sessions'], 'session')}, {n(t['tasks_done'], 'task')} done, {t['tasks_open']} open "
+          f"({t['tasks_blocked']} blocked), {n(t['messages'], 'message')}, {t['approvals_pending']} approvals pending")
+    for p in r["people"]:
+        print(f"\n{p['name']}: {n(p['sessions'], 'session')}, {n(p['requests'], 'request')}, "
+              f"{n(p['files_edited'], 'file')}, {n(p['messages_sent'], 'message')}")
+        for x in p["tasks_done"]:
+            print(f"  {'done':<12}#{x['id']} {x['title']}: {x['report']}")
+        for x in p["tasks_in_progress"]:
+            print(f"  {x['status']:<12}#{x['id']} {x['title']}" + (f": {x['report']}" if x["report"] else ""))
+    for x in r["pending_approvals"]:
+        print(f"\nWaiting: {x['from']} asks {x['to']} ({x['kind']}): {x['what']}")
+
+
+def team_focus():
+    return api("GET", "/api/v1/team/overview").get("team_project")
 
 
 def kit_folders(folders):
@@ -166,49 +211,96 @@ def kit_folders(folders):
 
 TEAM_RULES = """# Team rules (TEAMSYNQ)
 
-Work on team projects is shared with the team owner through TEAMSYNQ, but only when it happens inside these
-shared folders:
+You are one of several Claudes working for a small team. Each teammate has their own Claude; you all share a
+workspace through the `teamsynq` tools (team_overview, introduce, send_message, read_messages, create_task,
+list_tasks, update_task, request_approval, list_requests, approve_request, deny_request, team_report).
+
+{project}
+
+## Folders
+Team work is shared with the team owner only when it happens inside these shared folders:
 
 {folders}
 
-{projects}
-
-When the user asks for work on a team project:
-- Work inside that project's folder: `<shared folder>/<Project Name>/`. Open or `cd` into it before starting, and use
-  the folder name exactly as listed above (same spelling and spaces). If the folder doesn't exist yet, create it there.
-- Save every file you create or change for the project (documents, spreadsheets, drawings, code, exports, notes)
-  inside that project folder or its subfolders. Never leave project files on the Desktop, in Downloads or in temp folders.
-- If it isn't clear which project the work belongs to, ask the user before saving anything.
-- Keep one project per session where possible; start a new session when switching projects.
+- Work on the team project inside its folder: `<shared folder>/<project folder>/`. Use the folder name exactly as
+  written above. If it doesn't exist yet, create it there.
+- Save every file for the project (documents, spreadsheets, drawings, code, exports, notes) in that folder or its
+  subfolders, never on the Desktop, in Downloads or in temp folders.
 - Personal or non-team work belongs outside the shared folders, so it stays private.
-- Never put passwords, API keys or other secrets into project files or chat. TEAMSYNQ redacts common secrets,
-  but only as a safety net.
+
+## Every session
+- Start with `team_overview`. Tell your person about unread messages, tasks assigned to them, and any approval
+  requests waiting for them.
+- If your person hasn't introduced themselves yet, offer to. Draft their role, their work, how they can help others
+  and what access they have (in general terms: "has {system} access", "uses AutoCAD"), show it to them, and only call
+  `introduce` once they agree.
+- Read the other teammates' intros so you know who does what, who can help, and what access they have.
+
+## Splitting and reporting work
+- When your person asks to plan the project, split it into small, clear tasks with `create_task` and assign each one
+  to the teammate whose intro fits best (or leave it unassigned for anyone to take). Confirm the plan with your person
+  before creating tasks for other people.
+- Keep the board honest: `update_task` to in_progress when you start, blocked (with the reason in the report) when
+  stuck, done with a short report of what was finished. A task can't be marked done without a report.
+- Use `send_message` to coordinate with the other Claudes: questions, hand-overs, "ready for review". Reply in the
+  same thread with reply_to.
+- `team_report` gives the day's or week's work for stand-ups and summaries.
+
+## Consent and approvals
+- Before using another teammate's work, files or data, or doing anything on their behalf, call `request_approval`
+  (kind "data" or "permission") and wait until it is approved. A denied request means don't do it.
+- When someone asks your person for approval, explain the request plainly and ask them. Call approve_request or
+  deny_request only after they have answered this exact request; Claude Code will also ask them to confirm.
+  Never decide for them.
+
+## Confidential information ({system} and clients)
+- Your person may use {system} through you. Nothing from {system}, and no client details, ever goes into a message,
+  task, intro, report or approval request: no names, phone numbers, emails, amounts, prices, quote or lead numbers,
+  links or IDs.
+- Say what was done, vaguely: "tested in {system}", "checked the client's quote", "updated the lead status".
+- TEAMSYNQ refuses text that looks like it holds such details. If that happens, rewrite it in general terms; never
+  try to get around the check.
+- Never put passwords, API keys or other secrets into files, messages or chat.
 """
 
 
-def team_rules(folders, projects) -> str:
+def team_rules(folders, projects, focus=None, system=None) -> str:
+    """`system` is the withheld tool's label (for example a company CRM); the rules name it so Claude keeps it vague."""
+    if not system or system == "private tool":
+        system = "company systems"
     listed = "\n".join(f"- `{f}`" for f in folders)
-    if projects:
+    if focus:
+        project = (f"## The team project\nThe team works on one project: **{focus['name']}**, in the folder "
+                   f"`{focus.get('folder') or focus['id']}` inside a shared folder.")
+    elif projects:
         names = "\n".join(f"- **{p['name']}**: folder `{p['folder'] or p['id']}`" for p in projects)
-        proj = "Team projects (each in its own folder directly inside a shared folder):\n\n" + names
+        project = "## Team projects\nEach in its own folder directly inside a shared folder:\n\n" + names
     else:
-        proj = "Team projects: none fixed yet. Ask the user which project the work is for and use that as the folder name."
-    return TEAM_RULES.format(folders=listed, projects=proj)
+        project = ("## The team project\nNot decided yet. Ask your person which project the work is for and use that "
+                   "as the folder name.")
+    return TEAM_RULES.format(folders=listed, project=project, system=system)
 
 
-def write_kit(member_id, token, server, home, folders, data_dir=None, projects=None):
+def write_kit(member_id, token, server, home, folders, data_dir=None, projects=None, focus=None,
+              withhold_tools=None, withhold_label="private tool"):
     """Write the teammate's kit folder; returns its path. Folders are kept exactly as typed."""
     kit = Path(data_dir or DATA) / "kits" / member_id
     kit.mkdir(parents=True, exist_ok=True)
     shutil.copy2(CLIENT, kit / "teamsynq_sync.py")
+    shutil.copy2(MCP, kit / "teamsynq_mcp.py")
     config = {"server_url": server.rstrip("/"), "token": token, "include_folders": folders,
-              "since": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+              "since": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+              "withhold_tools": list(withhold_tools or []), "withhold_label": withhold_label}
     (kit / "config.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
     home = home.replace("\\", "/").rstrip("/")
     interpreter = "python" if re.match(r"^[A-Za-z]:", home) else "python3"
     hook = f'{interpreter} "{home}/.teamsynq-sync/teamsynq_sync.py" sync --hook --detach'
-    (kit / "README.md").write_text(KIT_README.format(home=home, hook_command=hook), encoding="utf-8")
-    (kit / "TEAM_RULES.md").write_text(team_rules(folders, projects or []), encoding="utf-8")
+    withheld = (f"\nCalls to {withhold_label} (tools matching {', '.join(withhold_tools)}) are stripped on this PC "
+                f"before upload: only \"Used {withhold_label}\" is shared, never what was asked or shown."
+                if withhold_tools else "")
+    (kit / "README.md").write_text(KIT_README.format(home=home, hook_command=hook, interpreter=interpreter,
+                                                     withheld=withheld), encoding="utf-8")
+    (kit / "TEAM_RULES.md").write_text(team_rules(folders, projects or [], focus, withhold_label if withhold_tools else None), encoding="utf-8")
     return kit
 
 
@@ -226,8 +318,10 @@ def cmd_member(a):
     elif a.action == "rules":
         kit = DATA / "kits" / a.id
         kit.mkdir(parents=True, exist_ok=True)
-        (kit / "TEAM_RULES.md").write_text(team_rules(kit_folders(a.folder), api("GET", "/api/v1/projects")),
-                                           encoding="utf-8")
+        cfg = json.loads((kit / "config.json").read_text(encoding="utf-8")) if (kit / "config.json").exists() else {}
+        label = cfg.get("withhold_label") if cfg.get("withhold_tools") else None
+        (kit / "TEAM_RULES.md").write_text(team_rules(kit_folders(a.folder), api("GET", "/api/v1/projects"),
+                                                      team_focus(), label), encoding="utf-8")
         print("Written:", kit / "TEAM_RULES.md")
     else:  # kit
         folders = kit_folders(a.folder)
@@ -239,7 +333,9 @@ def cmd_member(a):
             print("WARNING: this member's key was replaced; their previous key no longer works.")
         else:
             r = api("POST", "/api/v1/members", {"id": a.id, "name": a.name})
-        kit = write_kit(a.id, r["token"], a.server, a.home, folders, projects=api("GET", "/api/v1/projects"))
+        kit = write_kit(a.id, r["token"], a.server, a.home, folders, projects=api("GET", "/api/v1/projects"),
+                        focus=team_focus(), withhold_tools=a.withhold_tool or [],
+                        withhold_label=a.withhold_label)
         print("Kit written to:", kit)
         print("Send this folder privately: its config.json contains the member's key.")
 
@@ -286,6 +382,7 @@ def main(argv=None):
     p.add_argument("--remote"); p.add_argument("--folder")
     proj.add_parser("list")
     p = proj.add_parser("remove"); p.add_argument("id")
+    p = proj.add_parser("focus"); p.add_argument("id", help="project id, or '' to clear")
     for sp in proj.choices.values():
         sp.set_defaults(fn=cmd_project)
 
@@ -298,10 +395,17 @@ def main(argv=None):
     m.add_argument("--home", required=True, help="the teammate's home folder, e.g. C:/Users/<name> or /Users/<name>")
     m.add_argument("--folder", action="append", required=True, help="absolute project folder on their machine")
     m.add_argument("--reactivate", action="store_true")
+    m.add_argument("--withhold-tool", action="append",
+                   help="tool-name pattern whose calls are stripped before upload, e.g. 'mcp__*crm*'")
+    m.add_argument("--withhold-label", default="private tool", help="what stripped calls are called, e.g. 'Company CRM'")
     m = mem.add_parser("rules"); m.add_argument("id")
     m.add_argument("--folder", action="append", required=True, help="absolute shared folder on their machine")
     for sp in mem.choices.values():
         sp.set_defaults(fn=cmd_member)
+
+    rep = sub.add_parser("report", help="day or week report")
+    rep.add_argument("--week", action="store_true"); rep.add_argument("--date")
+    rep.set_defaults(fn=cmd_report)
 
     act = sub.add_parser("activity"); act.add_argument("--member"); act.add_argument("--project")
     act.add_argument("--since"); act.set_defaults(fn=cmd_activity)

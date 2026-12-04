@@ -41,13 +41,27 @@ Claude Code session ends/starts
      team project inside its project folder, ask when the project is unclear, and keep personal work outside the
      shared folders. It lists the projects that exist when the kit is made. After adding projects, run
      `member rules <id> --folder <same folders>` and send the teammate the new `TEAM_RULES.md`.
+   - `--withhold-tool PATTERN` (repeatable) and `--withhold-label NAME` keep a confidential tool private. Calls to
+     tools whose name matches the pattern (shell-style, for example `mcp__*crm*` or `mcp__<connector-id>__*`) are
+     shared only as "Used NAME", with no input, and their results as "[NAME data withheld]". This happens on the
+     teammate's PC, before upload. Claude's own written replies are not stripped; the team rules tell it to stay vague.
    - `member revoke <id>` blocks a member immediately. A revoked member needs `member kit ... --reactivate` to get access back.
-5. **Review:**
+5. **Team project:** `project focus <id>` sets the one project the team works on. New kits and `member rules`
+   name it in `TEAM_RULES.md`.
+6. **Confidential words** (optional): add `"confidential_terms": ["Client name", ...]` to `~/.teamsynq/server.json`.
+   Team messages, tasks, intros, reports and approval requests that contain them are refused, as are emails, links,
+   phone numbers, amounts, long numbers, IDs and reference numbers such as `QT-2024-0012`. Restart the server after
+   changing it.
+7. **Review:**
    - `dashboard` opens the browser dashboard: activity with filters, each session's conversation and files edited,
      teammates and projects. It is read-only. The command asks the server for a one-time sign-in code (valid 2 minutes,
      usable once) and opens `/dashboard#code=...`; the page swaps it for a browser sign-in that lasts 12 hours, ends
      when TEAMSYNQ restarts, and can be ended with **Sign out**. The owner key never reaches the browser.
      Use `dashboard --print` to get the link instead of opening a browser.
+     Tabs: **Reports** (day or week: per-person finished tasks with their reports, work in progress, Claude sessions,
+     blocked tasks, approvals waiting), **Board** (tasks by status), **Messages**, **Approvals**, **Sessions**,
+     **Teammates** (with each one's intro) and **Projects**. The owner reads; only teammates' Claudes post.
+   - `report [--week] [--date YYYY-MM-DD]` prints the same report in the terminal. Days and weeks are in UTC.
    - `status` shows the counts of members, projects and sessions.
    - `activity [--member] [--project] [--since]` lists sessions, newest first.
    - `show <member> <session-id> [--full]` shows one session.
@@ -59,10 +73,28 @@ Claude Code session ends/starts
    - The hooks use full paths and `--detach`, so they return immediately and never slow Claude Code down.
    - A lock file stops two syncs from running at once.
 3. Set `"cleanupPeriodDays": 365` in `~/.claude/settings.json`. Otherwise Claude Code can delete old sessions before they're sent.
-4. Append the kit's `TEAM_RULES.md` to `~/.claude/CLAUDE.md` (create it if missing), so Claude Code keeps each team
+4. Add the team tools to Claude Code (the kit README has the exact command):
+   `claude mcp add teamsynq --scope user -- python "<home>/.teamsynq-sync/teamsynq_mcp.py"`.
+   They use only the Python standard library.
+5. Append the kit's `TEAM_RULES.md` to `~/.claude/CLAUDE.md` (create it if missing), so Claude Code keeps each team
    project's work and files inside its project folder.
-5. Check progress any time with `python teamsynq_sync.py status`. It shows pending and skipped sessions, plus the last success, last attempt and last error.
+6. Ask Claude "introduce me to the team". It drafts your intro (role, work, how you can help, what access you have)
+   and posts it only after you agree.
+7. Check progress any time with `python teamsynq_sync.py status`. It shows pending and skipped sessions, plus the last success, last attempt and last error.
    You can also run `python teamsynq_sync.py sync` by hand, or from a scheduled task.
+
+## Team workspace
+
+Each teammate's Claude uses these tools: `team_overview`, `introduce`, `send_message`, `read_messages`, `create_task`,
+`list_tasks`, `update_task`, `request_approval`, `list_requests`, `approve_request`, `deny_request`, `team_report`.
+
+- **Tasks:** anyone can create one; only the assignee changes its status or report; a task can't be marked done
+  without a report; anyone can take an unassigned task; only its creator reassigns or edits it.
+- **Messages:** to one teammate or to everyone. A teammate sees only messages to them, to everyone, or from them.
+- **Approvals:** `request_approval` asks one teammate for consent to use their data (`data`) or act for them
+  (`permission`). Only that teammate can decide, once. `approve_request` and `deny_request` are in the `ask` list of
+  the printed settings, so Claude Code asks the person to confirm each decision.
+- **Confidential guard:** see step 6 of the owner guide.
 
 ## What is collected
 
@@ -87,6 +119,5 @@ To stop sharing, remove the hooks and delete `~/.teamsynq-sync`. The owner can a
 
 ## Next steps
 
-- a reviewer agent that writes daily or weekly audits of team activity
 - optionally forwarding session summaries into AIVORA's shared memory
 - PostgreSQL support for larger teams

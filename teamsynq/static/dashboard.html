@@ -12,7 +12,11 @@
   <header class="top">
     <div class="brand">TEAMSYNQ</div>
     <nav id="tabs" hidden>
-      <button data-view="activity" class="on">Activity</button>
+      <button data-view="reports" class="on">Reports</button>
+      <button data-view="board">Board</button>
+      <button data-view="messages">Messages</button>
+      <button data-view="approvals">Approvals</button>
+      <button data-view="activity">Sessions</button>
       <button data-view="members">Teammates</button>
       <button data-view="projects">Projects</button>
     </nav>
@@ -29,6 +33,40 @@
       <p id="signin-msg">Open the dashboard from the owner's PC with:</p>
       <pre>python scripts/teamsynq.py dashboard</pre>
       <p class="muted">It signs you in with a one-time link, so your owner key never appears in the browser.</p>
+    </section>
+
+    <section id="view-reports" hidden>
+      <div class="filters">
+        <label>Report <select id="r-period"><option value="day">Day</option><option value="week">Week</option></select></label>
+        <label>Date <input type="date" id="r-date"></label>
+        <div class="muted" id="r-range"></div>
+      </div>
+      <div class="tiles" id="r-tiles"></div>
+      <div id="r-people"></div>
+      <div id="r-attention"></div>
+    </section>
+
+    <section id="view-board" hidden>
+      <p class="muted" id="board-project"></p>
+      <div class="board" id="board"></div>
+    </section>
+
+    <section id="view-messages" hidden>
+      <div class="filters">
+        <label>Teammate <select id="m-member"><option value="">Everyone</option></select></label>
+      </div>
+      <div class="card"><div id="msgs" class="feed"></div>
+        <p id="msgs-empty" class="empty" hidden>No messages yet. Teammates' Claudes post here when they coordinate.</p></div>
+    </section>
+
+    <section id="view-approvals" hidden>
+      <div class="card">
+        <table>
+          <thead><tr><th>Asked</th><th>Who asks</th><th>Asked of</th><th>Type</th><th>What and why</th><th>Status</th></tr></thead>
+          <tbody id="req-rows"></tbody>
+        </table>
+        <p id="req-empty" class="empty" hidden>No approval requests yet. A Claude asks here before using another teammate's data or acting for them; only that teammate can approve.</p>
+      </div>
     </section>
 
     <section id="view-activity" hidden>
@@ -59,7 +97,7 @@
     <section id="view-members" hidden>
       <div class="card">
         <table>
-          <thead><tr><th>Teammate</th><th>ID</th><th>Status</th><th>Last upload</th><th class="n">Sessions</th></tr></thead>
+          <thead><tr><th>Teammate</th><th>Role and work</th><th>Can help with</th><th>Access</th><th>Status</th><th>Last active</th><th class="n">Sessions</th></tr></thead>
           <tbody id="member-rows"></tbody>
         </table>
         <p id="members-empty" class="empty" hidden>No teammates yet. Add one with <code>teamsynq.py member kit</code>.</p>

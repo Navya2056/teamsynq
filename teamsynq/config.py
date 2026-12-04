@@ -18,3 +18,5 @@ HOST = os.environ.get("TEAMSYNQ_HOST") or _FILE.get("host") or "127.0.0.1"
 PORT = int(os.environ.get("TEAMSYNQ_PORT") or _FILE.get("port") or 8710)
 # Demand a key on every request even on loopback, e.g. when a tunnel (cloudflared) forwards network traffic to 127.0.0.1.
 REQUIRE_KEYS = str(os.environ.get("TEAMSYNQ_REQUIRE_KEYS") or _FILE.get("require_keys") or "").lower() in ("1", "true", "yes")
+# Words that must never appear in team messages, tasks, intros or reports (for example client names).
+CONFIDENTIAL_TERMS = list(_FILE.get("confidential_terms") or [])
